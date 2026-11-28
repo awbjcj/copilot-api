@@ -1,10 +1,18 @@
-import { useState, useRef, useEffect, type CSSProperties } from 'react'
-import SettingsModal from './SettingsModal'
+import {
+  lazy,
+  Suspense,
+  useState,
+  useRef,
+  useEffect,
+  type CSSProperties,
+} from 'react'
 import AppUpdatePanel from './AppUpdatePanel'
-import ProviderManagementModal from './ProviderManagementModal'
 import TitleBarMenu from './TitleBarMenu'
 import WindowControls from './WindowControls'
 import { useLanguage } from '../contexts/LanguageContext'
+
+const SettingsModal = lazy(() => import('./SettingsModal'))
+const ProviderManagementModal = lazy(() => import('./ProviderManagementModal'))
 
 type ElectronAppRegionStyle = CSSProperties & {
   WebkitAppRegion?: 'drag' | 'no-drag'
@@ -115,7 +123,7 @@ export default function Header({
       >
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 bg-accent-strong rounded-md flex items-center justify-center dark:bg-[#4f94f8]">
+            <div className="w-6 h-6 bg-brand rounded-md flex items-center justify-center">
               <span className="text-white text-[9px] font-bold">CA</span>
             </div>
             <span className="text-sm font-bold text-ink">Copilot API</span>
@@ -236,25 +244,27 @@ export default function Header({
 
       <AppUpdatePanel compact />
 
-      {showSettings && (
-        <SettingsModal
-          initialSection={settingsSection}
-          checkForUpdatesOnOpen={settingsSection === 'updates'}
-          onClose={() => {
-            setShowSettings(false)
-            onSettingsClose?.()
-          }}
-        />
-      )}
-      {showProviders && (
-        <ProviderManagementModal
-          onClose={() => {
-            setShowProviders(false)
-            onProvidersClose?.()
-          }}
-          serverRunning={isRunning}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showSettings && (
+          <SettingsModal
+            initialSection={settingsSection}
+            checkForUpdatesOnOpen={settingsSection === 'updates'}
+            onClose={() => {
+              setShowSettings(false)
+              onSettingsClose?.()
+            }}
+          />
+        )}
+        {showProviders && (
+          <ProviderManagementModal
+            onClose={() => {
+              setShowProviders(false)
+              onProvidersClose?.()
+            }}
+            serverRunning={isRunning}
+          />
+        )}
+      </Suspense>
     </>
   )
 }
