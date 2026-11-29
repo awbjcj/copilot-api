@@ -1,6 +1,6 @@
 {
   "name": "copilot-api-desktop",
-  "version": "2.9.29",
+  "version": "2.10.1",
   "description": "Copilot API Desktop App",
   "author": "jeffreycao",
   "desktopName": "copilot-api.desktop",
@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "node scripts/ensure-electron.mjs && electron-vite dev",
     "build": "electron-vite build",
+    "build:web": "vite build --config vite.web.config.ts",
     "build:server": "bun run --cwd .. build:desktop",
     "test": "bun test tests",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",

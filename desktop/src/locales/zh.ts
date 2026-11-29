@@ -59,6 +59,8 @@ const zh: Locale = {
     gateway: '网关地址',
     apiKey: '网关 API Key',
     noAuth: '未启用鉴权 · dummy',
+    noModelsForKey:
+      '这把 API Key 没有可用模型。请选择其他 Key，或调整它的模型权限。',
     keyNumber: '网关密钥 {{n}}',
     refresh: '刷新',
     loading: '检查中…',
@@ -151,6 +153,33 @@ const zh: Locale = {
       environmentFailed: '更新用户环境变量失败，请检查系统权限后重试。',
       modelsFailed: '读取模型失败，请检查网关状态后刷新。',
       operationFailed: '操作失败，请检查文件权限后重试。',
+    },
+    web: {
+      description:
+        '可视化生成 Coding Agent 配置文件与接入命令，直接复制或下载到本机使用，不修改服务器文件。',
+      gatewayHint:
+        '如果客户端通过其他局域网 IP、VPN 或域名访问网关，可直接修改此地址。',
+      customKeyOption: '自定义密钥…',
+      customKeyPlaceholder: '输入网关 API Key 或 dummy',
+      platformLabel: '终端环境',
+      platformUnix: 'macOS / Linux',
+      platformPowerShell: 'Windows PowerShell',
+      download: '下载',
+      downloaded: '✓ 已下载',
+      targetPath: '保存路径',
+      generatedConfig: '生成的配置',
+      manualModelPlaceholder: '手动输入模型 ID',
+      agyDescription: '通过 GenAI 协议环境变量将 AGY CLI 接入当前网关。',
+      agyStatusline: '包含 AGY CLI Statusline 插件安装命令',
+      agyStatuslineHint:
+        '安装完成后，在 AGY 中执行 /install-statusline 并重启即可生效。',
+      commands: {
+        envVars: '环境变量',
+        installPlugin: '安装插件',
+        claudePlugins: 'Claude Code 插件',
+        verifyGateway: '验证网关连通性',
+        installSkills: '安装 Agent Skills（可选）',
+      },
     },
   },
   studio: {
@@ -746,6 +775,30 @@ const zh: Locale = {
     description: '当前界面发生了意外错误。你可以尝试重试，或重新加载窗口。',
     retry: '重试',
     reload: '重新加载窗口',
+  },
+  webConsole: {
+    title: 'Copilot API Web 管理台',
+    subtitle: '输入网关的 Admin API Key 登录以管理当前服务。',
+    insecureOrigin:
+      '当前 HTTP 连接会明文传输 Admin API Key。远程访问建议使用 HTTPS。',
+    adminKeyLabel: 'Admin API Key',
+    adminKeyPlaceholder: '请输入 config.json 中的 auth.adminApiKey',
+    showKey: '显示',
+    hideKey: '隐藏',
+    rememberKey: '在此设备上记住登录',
+    signIn: '登录',
+    signingIn: '验证中...',
+    keyRequired: '请输入 Admin API Key。',
+    invalidKey: 'Admin API Key 无效，或服务端尚未配置 auth.adminApiKey。',
+    sessionExpired: '登录已失效，请重新输入 Admin API Key。',
+    setupHint:
+      '可在网关 config.json 的 auth.adminApiKey 中查看或配置（Docker 部署在挂载的 /data 目录内）。',
+    reloadConfig: '重载配置',
+    reloadingConfig: '重载中...',
+    reloadedConfig: '已重载',
+    reloadFailed: '重载失败',
+    signOut: '退出登录',
+    badge: 'Web 管理台',
   },
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isValidCostAmount } from '../../../src/lib/token-usage/currency'
+import { copyTextToClipboard, generateRandomId } from '../lib/browser-compat'
 import { primaryButtonClass } from '../lib/button-styles'
 import { formatCostAmount } from '../lib/token-usage-format'
 import { useLanguage } from '../contexts/LanguageContext'
@@ -37,6 +38,7 @@ export default function ApiKeyManager() {
   const [keys, setKeys] = useState<GatewayApiKeyConfig[]>([])
   const [usage, setUsage] = useState<ApiKeyQuotaUsage[] | null>(null)
   const [draft, setDraft] = useState<GatewayApiKeyConfig | null>(null)
+  const [secretAutofillLocked, setSecretAutofillLocked] = useState(true)
   const [expiry, setExpiry] = useState('')
   const [models, setModels] = useState('')
   const [restricted, setRestricted] = useState(false)
@@ -94,6 +96,7 @@ export default function ApiKeyManager() {
   }
   const edit = (key: GatewayApiKeyConfig) => {
     setDraft({ ...key })
+    setSecretAutofillLocked(true)
     setExpiry(localExpiry(key.expiresAt))
     setModels(key.allowedModels?.join('\n') ?? '')
     setRestricted(key.allowedModels !== undefined)
@@ -196,7 +199,7 @@ export default function ApiKeyManager() {
           disabled={busy || draft !== null}
           onClick={() =>
             edit({
-              id: 'key_' + crypto.randomUUID(),
+              id: 'key_' + generateRandomId(),
               key: generateSecret(),
               enabled: true,
             })
@@ -302,9 +305,9 @@ export default function ApiKeyManager() {
                   type="button"
                   className={button}
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(key.key)
-                      .catch(() => setError(t('apiKeys.saveError')))
+                    void copyTextToClipboard(key.key).catch(() =>
+                      setError(t('apiKeys.saveError')),
+                    )
                   }
                 >
                   {t('apiKeys.copy')}
@@ -340,6 +343,12 @@ export default function ApiKeyManager() {
             {t('apiKeys.name')}
             <input
               aria-label={t('apiKeys.name')}
+              name="gateway-api-key-name"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               className={`mt-1.5 ${field}`}
               value={draft.name ?? ''}
               onChange={(event) =>
@@ -352,10 +361,31 @@ export default function ApiKeyManager() {
             <div className="mt-1.5 flex items-center gap-3">
               <input
                 aria-label={t('apiKeys.secret')}
-                type="password"
+                name="gateway-api-key-secret"
+                type="text"
                 autoComplete="off"
-                className={field}
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                readOnly={secretAutofillLocked}
+                className={`${field} secret-input`}
                 value={draft.key}
+                onPointerDown={(event) => {
+                  if (secretAutofillLocked) {
+                    event.currentTarget.readOnly = false
+                    setSecretAutofillLocked(false)
+                  }
+                }}
+                onFocus={(event) => {
+                  if (secretAutofillLocked) {
+                    event.currentTarget.readOnly = false
+                    setSecretAutofillLocked(false)
+                  }
+                }}
                 onChange={(event) =>
                   setDraft({ ...draft, key: event.target.value })
                 }

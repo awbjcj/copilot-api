@@ -61,6 +61,8 @@ const en = {
     gateway: 'Gateway address',
     apiKey: 'Gateway API key',
     noAuth: 'Authentication disabled · dummy',
+    noModelsForKey:
+      'No models are available for this API key. Choose a different key or update its model permissions.',
     keyNumber: 'Gateway key {{n}}',
     refresh: 'Refresh',
     loading: 'Checking…',
@@ -162,6 +164,34 @@ const en = {
       modelsFailed: 'Could not load the models. Check the gateway and refresh.',
       operationFailed:
         'The operation failed. Check file permissions and retry.',
+    },
+    web: {
+      description:
+        'Generate ready-to-use configuration files and setup commands for your coding agent. Nothing is written to the server filesystem.',
+      gatewayHint:
+        'Adjust this URL if your coding agent reaches the gateway via a different LAN IP, VPN, or domain.',
+      customKeyOption: 'Custom key…',
+      customKeyPlaceholder: 'Enter a gateway API key or dummy',
+      platformLabel: 'Terminal',
+      platformUnix: 'macOS / Linux',
+      platformPowerShell: 'Windows PowerShell',
+      download: 'Download',
+      downloaded: '✓ Downloaded',
+      targetPath: 'Save to',
+      generatedConfig: 'Generated configuration',
+      manualModelPlaceholder: 'Enter a model ID',
+      agyDescription:
+        'Connect AGY CLI to this gateway via GenAI wire protocol environment variables.',
+      agyStatusline: 'Include AGY CLI Statusline plugin install command',
+      agyStatuslineHint:
+        'After installing, run /install-statusline inside AGY and restart.',
+      commands: {
+        envVars: 'Environment variables',
+        installPlugin: 'Install plugin',
+        claudePlugins: 'Claude Code plugins',
+        verifyGateway: 'Verify gateway connection',
+        installSkills: 'Install Agent Skills (optional)',
+      },
     },
   },
   studio: {
@@ -802,6 +832,31 @@ const en = {
       'An unexpected error occurred while rendering this view. You can try again or reload the window.',
     retry: 'Try again',
     reload: 'Reload window',
+  },
+  webConsole: {
+    title: 'Copilot API Web Console',
+    subtitle: 'Sign in with your gateway Admin API Key to manage this server.',
+    insecureOrigin:
+      'This HTTP connection sends the Admin API Key in plaintext. Use HTTPS for remote access when possible.',
+    adminKeyLabel: 'Admin API Key',
+    adminKeyPlaceholder: 'Enter auth.adminApiKey from config.json',
+    showKey: 'Show',
+    hideKey: 'Hide',
+    rememberKey: 'Remember on this device',
+    signIn: 'Sign in',
+    signingIn: 'Verifying...',
+    keyRequired: 'Please enter the Admin API Key.',
+    invalidKey:
+      'Invalid Admin API Key, or auth.adminApiKey is not configured on the server.',
+    sessionExpired: 'Session expired. Please sign in again.',
+    setupHint:
+      'Find or set auth.adminApiKey in your gateway config.json (for Docker, inside the mounted /data volume).',
+    reloadConfig: 'Reload config',
+    reloadingConfig: 'Reloading...',
+    reloadedConfig: 'Reloaded',
+    reloadFailed: 'Reload failed',
+    signOut: 'Sign out',
+    badge: 'Web Console',
   },
 } satisfies LocaleTree
 

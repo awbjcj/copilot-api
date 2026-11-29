@@ -1,15 +1,19 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@jeffreycao/copilot-api",
-  "version": "2.9.29",
-  "description": "GitHub Copilot, OpenAI Codex, OpenCode Go, and third-party AI provider gateway with OpenAI and Anthropic API compatibility.",
+  "version": "2.10.1",
+  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) — unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
   "keywords": [
-    "github-copilot",
-    "codex",
     "ai-gateway",
+    "desktop-app",
+    "github-copilot",
+    "claude-code",
+    "codex",
     "opencode",
+    "antigravity",
+    "openai-responses",
     "anthropic-compatible",
-    "openai-responses"
+    "gemini-api"
   ],
   "homepage": "https://github.com/caozhiyuan/copilot-api",
   "bugs": "https://github.com/caozhiyuan/copilot-api/issues",
@@ -28,8 +32,9 @@
     "pages"
   ],
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && bun run build:web",
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
+    "build:web": "bun run --cwd desktop build:web",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
     "lint": "eslint --cache",
     "lint:all": "bun run lint && bun run --cwd desktop lint",
@@ -38,6 +43,7 @@
     "prepare": "simple-git-hooks",
     "release": "bumpp && bun publish --access public",
     "start": "NODE_USE_SYSTEM_CA=1 NODE_ENV=production bun run ./src/main.ts",
+    "start:web": "bun run build:web && bun run start start",
     "typecheck": "tsc",
     "typecheck:all": "bun run typecheck && bun run --cwd desktop typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
