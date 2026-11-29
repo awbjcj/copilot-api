@@ -5,22 +5,27 @@ import {
   copilotModelsHeaders,
 } from "~/lib/providers/api-config"
 
-import { HTTPError } from "~/lib/http/error"
-import { state } from "~/lib/state"
+import { CopilotUpstreamError } from "~/lib/http/http-error"
+import { state, type State } from "~/lib/state"
 import type { ModelsResponse } from "~/lib/types/models"
 
-export const getModels = async () => {
-  consola.info(`Fetching models from ${copilotBaseUrl(state)}/models`)
-  const response = await fetch(`${copilotBaseUrl(state)}/models`, {
-    headers: copilotModelsHeaders(state),
+export const getModels = async (runtime: State = state) => {
+  consola.info(`Fetching models from ${copilotBaseUrl(runtime)}/models`)
+  const response = await fetch(`${copilotBaseUrl(runtime)}/models`, {
+    headers: copilotModelsHeaders(runtime),
+    redirect: runtime.accountId ? "error" : undefined,
+    signal: runtime.accountId ? AbortSignal.timeout(15_000) : undefined,
   })
 
   if (!response.ok) {
-    const errorText = await response.clone().text()
+    if (!runtime.accountId) {
+      consola.error(
+        "Failed to get models response body",
+        await response.clone().text(),
+      )
+    }
 
-    consola.error("Failed to get models response body", errorText)
-
-    throw new HTTPError("Failed to get models", response)
+    throw new CopilotUpstreamError("Failed to get models", response)
   }
 
   return (await response.json()) as ModelsResponse

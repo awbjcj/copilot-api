@@ -1,5 +1,11 @@
 import { Hono } from "hono"
 
+import { requestContext } from "~/lib/http/request-context-store"
+import {
+  createModelListResponse,
+  getPersonalCopilotModelRecords,
+} from "./model-discovery"
+
 import { isClaudeUserAgent } from "~/lib/catalog/claude-models"
 import { forwardError } from "~/lib/http/error"
 import { handleClaudeModels } from "~/routes/models/claude-models"
@@ -17,6 +23,10 @@ export const modelRoutes = new Hono()
 
 modelRoutes.get("/", async (c) => {
   try {
+    if (requestContext.getStore()?.apiKey?.copilotOnly) {
+      c.header("Cache-Control", "no-store")
+      return createModelListResponse(c, await getPersonalCopilotModelRecords())
+    }
     const userAgent = c.req.header("user-agent")
     if (isOpencodeUserAgent(userAgent)) return await handleOpencodeModels(c)
     if (isCodexUserAgent(userAgent)) return await handleCodexModels(c)

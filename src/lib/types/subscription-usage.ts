@@ -14,6 +14,7 @@ export interface SubscriptionQuotaWindow {
   resetAt?: number
   resetDate?: string
   unlimited?: boolean
+  overagePermitted?: boolean
   used?: number
   limit?: number
   unit?: "credits" | "USD" | "requests"

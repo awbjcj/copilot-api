@@ -7,6 +7,8 @@ export class HTTPError extends Error {
   }
 }
 
+export class CopilotUpstreamError extends HTTPError {}
+
 export class UpstreamHeadersTimeoutError extends Error {
   readonly timeoutMs: number
 

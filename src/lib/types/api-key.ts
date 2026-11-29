@@ -7,6 +7,8 @@ export interface GatewayApiKeyConfig {
   enabled?: boolean
   expiresAt?: string
   allowedModels?: Array<string>
+  copilotAccountId?: string
+  copilotOnly?: boolean
   quota?: {
     period: ApiKeyQuotaPeriod
     amount: number

@@ -1,5 +1,8 @@
 import type { Context } from "hono"
 
+import { resolveRequestCopilotModels } from "~/lib/providers/copilot-account-runtime"
+import { requestContext } from "~/lib/http/request-context-store"
+
 import {
   getBuiltinProviderImageModelRecords,
   getBuiltinProviderModelRecords,
@@ -257,7 +260,20 @@ interface ModelSelectors {
   selectProviderModels?: ProviderModelSelector
 }
 
+export async function getPersonalCopilotModelRecords(): Promise<
+  Array<ClientModel>
+> {
+  const models = (await resolveRequestCopilotModels())?.data ?? []
+  return models
+    .filter(
+      (model) => !isImageOnlyModel(GITHUB_COPILOT_PROVIDER, model.id, model),
+    )
+    .map(normalizeCopilotModel)
+}
+
 export function getCopilotModelRecords(): Array<Model> {
+  const request = requestContext.getStore()
+  if (request?.apiKey?.copilotOnly) return request.copilotModels?.data ?? []
   return isGitHubCopilotEnabled() ? (state.models?.data ?? []) : []
 }
 
@@ -354,6 +370,8 @@ export async function getAggregatedModels(
   requestHeaders: Headers,
   selectors: ModelSelectors = {},
 ): Promise<Array<ClientModel>> {
+  if (requestContext.getStore()?.apiKey?.copilotOnly)
+    return getPersonalCopilotModelRecords()
   const rawCopilotModels = getCopilotModelRecords()
   const copilotConfig = getRawProviderConfig(GITHUB_COPILOT_PROVIDER)
   const isCopilotImage = (model: Model) =>

@@ -1,5 +1,11 @@
 import { Hono } from "hono"
 
+import { forwardError } from "~/lib/http/error"
+import {
+  getPersonalCopilotUsage,
+  getRequestPersonalCopilotAccount,
+} from "~/lib/providers/copilot-account-runtime"
+
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
 import { getSubscriptionUsage } from "~/services/subscription-usage"
 
@@ -21,16 +27,29 @@ usageRoute.get("/:provider", async (c) => {
     return usage ?
         c.json(usage)
       : c.json({ error: "Subscription account is not available" }, 404)
-  } catch {
+  } catch (error) {
+    if (getRequestPersonalCopilotAccount()) return await forwardError(c, error)
     return c.json({ error: "Failed to fetch subscription usage" }, 502)
   }
 })
 
 usageRoute.get("/", async (c) => {
+  c.header("Cache-Control", "no-store")
   try {
+    const account = getRequestPersonalCopilotAccount()
+    if (account) {
+      return c.json(
+        await getPersonalCopilotUsage(
+          account.id,
+          c.req.raw.signal,
+          account.keyId,
+        ),
+      )
+    }
     const usage = await getCopilotUsage()
     return c.json(usage)
   } catch (error) {
+    if (getRequestPersonalCopilotAccount()) return await forwardError(c, error)
     console.error("Error fetching Copilot usage:", error)
     return c.json({ error: "Failed to fetch Copilot usage" }, 500)
   }

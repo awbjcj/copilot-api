@@ -1,14 +1,15 @@
 import consola from "consola"
 
 import { getGitHubApiBaseUrl, githubHeaders } from "~/lib/providers/api-config"
-import { HTTPError } from "~/lib/http/http-error"
-import { state } from "~/lib/state"
+import { CopilotUpstreamError } from "~/lib/http/http-error"
+import { state, type State } from "~/lib/state"
 
 const COPILOT_TOKEN_REQUEST_TIMEOUT_MS = 15_000
 
 export interface GetCopilotTokenOptions {
   signal?: AbortSignal
   timeoutMs?: number
+  runtime?: State
 }
 
 export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
@@ -19,19 +20,25 @@ export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
       AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal
 
+  const runtime = options.runtime ?? state
   const response = await fetch(
-    `${getGitHubApiBaseUrl()}/copilot_internal/v2/token`,
+    `${getGitHubApiBaseUrl(runtime)}/copilot_internal/v2/token`,
     {
-      headers: githubHeaders(state),
+      headers: githubHeaders(runtime),
+      redirect: runtime.enterpriseDomain ? "error" : undefined,
       signal,
     },
   )
 
   if (!response.ok) {
-    const errorText = await response.clone().text()
-    consola.error("Failed to get Copilot token response body", errorText)
+    if (!runtime.enterpriseDomain) {
+      consola.error(
+        "Failed to get Copilot token response body",
+        await response.clone().text(),
+      )
+    }
 
-    throw new HTTPError("Failed to get Copilot token", response)
+    throw new CopilotUpstreamError("Failed to get Copilot token", response)
   }
 
   return (await response.json()) as GetCopilotTokenResponse

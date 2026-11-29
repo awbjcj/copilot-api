@@ -9,8 +9,11 @@ import type { State } from "../state"
 import { getCachedOpencodeVersion } from "./opencode"
 import { requestContext } from "../http/request-context-store"
 
-export const isOpencodeOauthApp = (): boolean => {
-  return process.env.COPILOT_API_OAUTH_APP?.trim() === "opencode"
+export const isOpencodeOauthApp = (runtime?: State): boolean => {
+  return (
+    (runtime?.oauthApp ?? process.env.COPILOT_API_OAUTH_APP?.trim())
+    === "opencode"
+  )
 }
 
 export const normalizeDomain = (input: string): string => {
@@ -32,8 +35,8 @@ export const getGitHubBaseUrl = (): string => {
   return resolvedDomain ? `https://${resolvedDomain}` : GITHUB_BASE_URL
 }
 
-export const getGitHubApiBaseUrl = (): string => {
-  const resolvedDomain = getEnterpriseDomain()
+export const getGitHubApiBaseUrl = (runtime?: State): string => {
+  const resolvedDomain = runtime?.enterpriseDomain ?? getEnterpriseDomain()
   return resolvedDomain ? `https://api.${resolvedDomain}` : GITHUB_API_BASE_URL
 }
 
@@ -84,8 +87,10 @@ interface OauthAppConfig {
   scope: string
 }
 
-export const getOauthAppConfig = (): OauthAppConfig => {
-  if (isOpencodeOauthApp()) {
+export const getOauthAppConfig = (
+  oauthApp?: State["oauthApp"],
+): OauthAppConfig => {
+  if (oauthApp ? oauthApp === "opencode" : isOpencodeOauthApp()) {
     return {
       clientId: OPENCODE_GITHUB_CLIENT_ID,
       headers: getOpencodeOauthHeaders(),
@@ -103,10 +108,11 @@ export const getOauthAppConfig = (): OauthAppConfig => {
 export const prepareForCompact = (
   headers: Record<string, string>,
   compactType?: CompactType,
+  runtime?: State,
 ) => {
   if (compactType) {
     headers["x-initiator"] = "agent"
-    if (!isOpencodeOauthApp() && compactType === COMPACT_REQUEST) {
+    if (!isOpencodeOauthApp(runtime) && compactType === COMPACT_REQUEST) {
       headers["x-interaction-type"] = "conversation-compaction"
       headers["openai-intent"] = "conversation-agent"
     }
@@ -117,8 +123,9 @@ export const prepareInteractionHeaders = (
   sessionId: string | undefined,
   isSubagent: boolean,
   headers: Record<string, string>,
+  runtime?: State,
 ) => {
-  const sendInteractionHeaders = !isOpencodeOauthApp()
+  const sendInteractionHeaders = !isOpencodeOauthApp(runtime)
 
   if (isSubagent) {
     headers["x-initiator"] = "agent"
@@ -162,6 +169,11 @@ const API_VERSION = "2026-08-01"
 const WEBSOCKET_API_VERSION = API_VERSION
 
 export const copilotBaseUrl = (state: State) => {
+  if (state.accountId && state.enterpriseDomain) {
+    return (
+      state.copilotApiUrl ?? "https://copilot-api." + state.enterpriseDomain
+    )
+  }
   const enterpriseDomain = getEnterpriseDomain()
   if (enterpriseDomain) {
     return `https://copilot-api.${enterpriseDomain}`
@@ -184,7 +196,7 @@ export const prepareMessageProxyHeaders = (
   headers: Record<string, string>,
   state: State,
 ) => {
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(state)) {
     return
   }
 
@@ -230,7 +242,7 @@ export const prepareMessageProxyHeaders = (
 }
 
 export const githubUserHeaders = (state: State): Record<string, string> => {
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(state)) {
     return {
       Authorization: `Bearer ${state.githubToken}`,
       "User-Agent": getOpencodeVersion(),
@@ -247,7 +259,7 @@ export const githubUserHeaders = (state: State): Record<string, string> => {
 
 export const copilotModelsHeaders = (state: State) => {
   assertGitHubCopilotEnabled()
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(state)) {
     return {
       Authorization: `Bearer ${state.copilotToken}`,
       "User-Agent": getOpencodeVersion(),
@@ -267,7 +279,7 @@ export const copilotHeaders = (
   vision: boolean = false,
 ) => {
   assertGitHubCopilotEnabled()
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(state)) {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${state.copilotToken}`,
       ...getOpencodeLLMHeaders(),
@@ -300,9 +312,10 @@ export const copilotHeaders = (
 
 export const copilotWebSocketHeaders = (
   preparedHeaders: Record<string, string>,
+  runtime?: State,
 ) => {
   assertGitHubCopilotEnabled()
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(runtime)) {
     return omitHeader(preparedHeaders, "x-initiator")
   }
 
@@ -436,7 +449,7 @@ const githubCopilotHeaders = (
 
 export const GITHUB_API_BASE_URL = "https://api.github.com"
 export const githubHeaders = (state: State): Record<string, string> => {
-  if (isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp(state)) {
     return {
       Authorization: `Bearer ${state.githubToken}`,
       ...getOpencodeOauthHeaders(),

@@ -7,8 +7,13 @@ import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
 import { resolveMappedModel } from "~/lib/config"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
+import {
+  assertPersonalCopilotModelAvailable,
+  resolveRequestCopilotModels,
+} from "~/lib/providers/copilot-account-runtime"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { writeSSEIfConnected } from "~/lib/http/sse"
+import { requestContext } from "~/lib/http/request-context-store"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import {
@@ -36,17 +41,19 @@ export const chatCompletionsHandlerDependencies = {
 export async function handleCompletion(c: Context) {
   let payload = await c.req.json<ChatCompletionsPayload>()
   setPluginRequestModel(payload.model)
+  const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
   const requestedModel = payload.model
-  payload.model = resolveMappedModel(payload.model)
+  if (!personal) payload.model = resolveMappedModel(payload.model)
   if (payload.model !== requestedModel) {
     consola.debug(
       `Resolved model mapping: ${requestedModel} -> ${payload.model}`,
     )
   }
 
-  const providerModelAlias = await resolveConfiguredProviderModelAlias(
-    payload.model,
-  )
+  const providerModelAlias =
+    personal ? undefined : (
+      await resolveConfiguredProviderModelAlias(payload.model)
+    )
   if (providerModelAlias) {
     payload.model = providerModelAlias.model
     return await handleProviderChatCompletionsForProvider(c, {
@@ -61,7 +68,9 @@ export async function handleCompletion(c: Context) {
     payload.tools = payload.tools.map(normalizeToolParameters)
   }
 
+  if (personal) await resolveRequestCopilotModels()
   const selectedModel = findEndpointModel(payload.model)
+  assertPersonalCopilotModelAvailable(selectedModel)
   payload.model = selectedModel?.id ?? payload.model
 
   if (

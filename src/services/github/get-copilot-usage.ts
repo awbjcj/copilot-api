@@ -1,33 +1,39 @@
 import consola from "consola"
 import { getGitHubApiBaseUrl, githubHeaders } from "~/lib/providers/api-config"
-import { HTTPError } from "~/lib/http/http-error"
-import { state } from "~/lib/state"
+import { CopilotUpstreamError } from "~/lib/http/http-error"
+import { state, type State } from "~/lib/state"
 
 export type CopilotAccountType = "individual" | "business" | "enterprise"
 
 export const getCopilotUsage = async (
   githubToken?: string,
   signal?: AbortSignal,
+  runtime: State = state,
 ): Promise<CopilotUsageResponse | null> => {
-  const resolvedGithubToken = githubToken ?? state.githubToken
+  const resolvedGithubToken = githubToken ?? runtime.githubToken
   if (!resolvedGithubToken) {
     return null
   }
 
-  const authState = { ...state, githubToken: resolvedGithubToken }
+  const authState = { ...runtime, githubToken: resolvedGithubToken }
   const response = await fetch(
-    `${getGitHubApiBaseUrl()}/copilot_internal/user`,
+    `${getGitHubApiBaseUrl(runtime)}/copilot_internal/user`,
     {
       headers: githubHeaders(authState),
       signal,
+      redirect: runtime.enterpriseDomain ? "error" : undefined,
     },
   )
 
   if (!response.ok) {
-    const errorText = await response.clone().text()
-    consola.error("Failed to get Copilot user response body", errorText)
+    if (!runtime.enterpriseDomain) {
+      consola.error(
+        "Failed to get Copilot user response body",
+        await response.clone().text(),
+      )
+    }
 
-    throw new HTTPError("Failed to get Copilot usage", response)
+    throw new CopilotUpstreamError("Failed to get Copilot usage", response)
   }
 
   return (await response.json()) as CopilotUsageResponse
@@ -65,7 +71,7 @@ interface QuotaSnapshots {
   premium_interactions: QuotaDetail
 }
 
-interface CopilotUsageResponse {
+export interface CopilotUsageResponse {
   login: string
   access_type_sku: string
   analytics_tracking_id: string

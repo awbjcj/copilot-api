@@ -44,10 +44,41 @@ async function checkApiKeyQuota(
   }
 }
 
+const personalCopilotPaths = new Map<string, string>([
+  ["/v1/responses", "POST"],
+  ["/responses", "POST"],
+  ["/v1/messages", "POST"],
+  ["/v1/chat/completions", "POST"],
+  ["/chat/completions", "POST"],
+  ["/v1/models", "GET"],
+  ["/models", "GET"],
+  ["/v1/embeddings", "POST"],
+  ["/embeddings", "POST"],
+  ["/usage", "GET"],
+  ["/usage/github-copilot", "GET"],
+])
+
 export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
   const key = requestContext.getStore()?.apiKey
   if (
-    /^\/usage(?:\/|$)/.test(c.req.path)
+    key?.copilotOnly
+    && personalCopilotPaths.get(c.req.path) !== c.req.method
+  ) {
+    return c.json(
+      {
+        error: {
+          message:
+            "Only GitHub Copilot endpoints are available for this API key",
+          type: "permission_error",
+          code: "provider_not_allowed",
+        },
+      },
+      403,
+    )
+  }
+  if (
+    !key?.copilotOnly
+    && /^\/usage(?:\/|$)/.test(c.req.path)
     && getIsolatedApiKeyId() !== undefined
   ) {
     return c.json(

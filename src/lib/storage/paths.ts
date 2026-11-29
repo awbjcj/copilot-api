@@ -23,6 +23,11 @@ export const PATHS = {
   CODEX_CREDENTIAL_PATH,
   XAI_CREDENTIAL_PATH,
   CONFIG_PATH,
+  SQLITE_DB_PATH: path.join(APP_DIR, "copilot-api.sqlite"),
+}
+
+export function getSqliteDbPath(): string {
+  return process.env.COPILOT_API_SQLITE_DB_PATH ?? PATHS.SQLITE_DB_PATH
 }
 
 export async function ensurePaths(): Promise<void> {

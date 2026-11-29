@@ -29,10 +29,14 @@ import {
   logCopilotQuotaSnapshots,
   logCopilotRateLimits,
 } from "~/lib/providers/copilot-rate-limit"
-import { HTTPError } from "~/lib/http/error"
+import { CopilotUpstreamError } from "~/lib/http/http-error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state, type State } from "~/lib/state"
+import {
+  withRequestCopilotState,
+  resolveRequestCopilotState,
+} from "~/lib/providers/copilot-account-runtime"
 import {
   createWebSocketUrl,
   ResponsesWebSocketMessageTooLargeError,
@@ -79,80 +83,106 @@ export const createResponses = async (
     allowCompactionHttpFallback,
   }: ResponsesRequestOptions,
 ): Promise<CreateResponsesReturn> => {
-  if (!state.copilotToken) throw new Error("Copilot token not found")
+  return await withRequestCopilotState(async (runtime) => {
+    if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
-  // Capture baseUrl alongside the auth headers so fallback never pairs an old
-  // token with a refreshed host.
-  const baseUrl = copilotBaseUrl(state)
-  const headers: Record<string, string> = {
-    ...copilotHeaders(state, requestId, vision),
-    "x-initiator": initiator,
-  }
-
-  prepareInteractionHeaders(sessionId, Boolean(subagentMarker), headers)
-
-  prepareForCompact(headers, compactType)
-
-  // service_tier is not supported by github copilot
-  payload.service_tier = undefined
-  let upstreamPayload = omitUnsupportedCopilotInclude(payload)
-  const maxOutputTokens = upstreamPayload.max_output_tokens
-  if (
-    typeof maxOutputTokens === "number"
-    && Number.isInteger(maxOutputTokens)
-    && maxOutputTokens > 0
-    && maxOutputTokens < COPILOT_RESPONSES_MIN_OUTPUT_TOKENS
-  ) {
-    upstreamPayload = {
-      ...upstreamPayload,
-      max_output_tokens: COPILOT_RESPONSES_MIN_OUTPUT_TOKENS,
+    // Capture baseUrl alongside the auth headers so fallback never pairs an old
+    // token with a refreshed host.
+    const baseUrl = copilotBaseUrl(runtime)
+    const headers: Record<string, string> = {
+      ...copilotHeaders(runtime, requestId, vision),
+      "x-initiator": initiator,
     }
-  }
 
-  consola.log(`<-- model: ${payload.model}`)
+    prepareInteractionHeaders(
+      sessionId,
+      Boolean(subagentMarker),
+      headers,
+      runtime,
+    )
 
-  const effectiveTransport =
-    compactType === COMPACT_REQUEST ? "http" : transport
+    prepareForCompact(headers, compactType, runtime)
 
-  setPluginRequestActualModel(payload.model)
-  if (payload.stream === true && effectiveTransport === "websocket") {
-    clientSignal?.throwIfAborted()
-    const websocketRequest = prepareResponsesWebSocketRequest(
+    // service_tier is not supported by github copilot
+    payload.service_tier = undefined
+    let upstreamPayload = omitUnsupportedCopilotInclude(payload)
+    const maxOutputTokens = upstreamPayload.max_output_tokens
+    if (
+      typeof maxOutputTokens === "number"
+      && Number.isInteger(maxOutputTokens)
+      && maxOutputTokens > 0
+      && maxOutputTokens < COPILOT_RESPONSES_MIN_OUTPUT_TOKENS
+    ) {
+      upstreamPayload = {
+        ...upstreamPayload,
+        max_output_tokens: COPILOT_RESPONSES_MIN_OUTPUT_TOKENS,
+      }
+    }
+
+    consola.log(`<-- model: ${payload.model}`)
+
+    const effectiveTransport =
+      compactType === COMPACT_REQUEST ? "http" : transport
+
+    setPluginRequestActualModel(payload.model)
+    if (payload.stream === true && effectiveTransport === "websocket") {
+      clientSignal?.throwIfAborted()
+      const websocketRequest = prepareResponsesWebSocketRequest(
+        upstreamPayload,
+        headers,
+        {
+          baseUrl,
+          runtime,
+          requestId,
+          subagentMarker,
+        },
+      )
+      // A client-supplied parent may refer to history only the socket can see.
+      const canFallBack =
+        allowCompactionHttpFallback
+        && upstreamPayload.previous_response_id == null
+      const stream = createPooledResponsesWebSocketStream(
+        websocketRequest,
+        clientSignal,
+        getResponsesContinuationSession(),
+        canFallBack ?
+          () =>
+            streamOversizedCompactionOverHttp(
+              baseUrl,
+              upstreamPayload,
+              headers,
+              clientSignal,
+              Boolean(runtime.accountId),
+            )
+        : undefined,
+      )
+      return runtime.accountId ?
+          validateWebSocketGrant(runtime, stream)
+        : stream
+    }
+
+    return await createHttpResponses(
+      baseUrl,
       upstreamPayload,
       headers,
-      {
-        baseUrl,
-        requestId,
-        subagentMarker,
-      },
-    )
-    // A client-supplied parent may refer to history only the socket can see.
-    const canFallBack =
-      allowCompactionHttpFallback
-      && upstreamPayload.previous_response_id == null
-    const stream = createPooledResponsesWebSocketStream(
-      websocketRequest,
       clientSignal,
-      getResponsesContinuationSession(),
-      canFallBack ?
-        () =>
-          streamOversizedCompactionOverHttp(
-            baseUrl,
-            upstreamPayload,
-            headers,
-            clientSignal,
-          )
-      : undefined,
+      Boolean(runtime.accountId),
     )
-    return stream
-  }
+  })
+}
 
-  return await createHttpResponses(
-    baseUrl,
-    upstreamPayload,
-    headers,
-    clientSignal,
-  )
+async function* validateWebSocketGrant(
+  runtime: State,
+  stream: ResponsesStream,
+): ResponsesStream {
+  const current = await resolveRequestCopilotState()
+  if (current !== runtime) {
+    // Opening a socket with a superseded session would create a stale pool entry.
+    throw new Error(
+      "The GitHub Copilot session changed before the WebSocket opened",
+    )
+  }
+  yield* stream
 }
 
 const omitUnsupportedCopilotInclude = (
@@ -182,16 +212,18 @@ const createHttpResponses = async (
   payload: ResponsesPayload,
   headers: Record<string, string>,
   clientSignal?: AbortSignal,
+  personalAccount = false,
 ): Promise<CreateResponsesReturn> => {
   const response = await fetchHttpResponses(
     baseUrl,
     JSON.stringify(payload),
     headers,
     clientSignal,
+    personalAccount,
   )
   if (!response.ok) {
-    consola.error("Failed to create responses", response)
-    throw new HTTPError("Failed to create responses", response)
+    if (!personalAccount) consola.error("Failed to create responses", response)
+    throw new CopilotUpstreamError("Failed to create responses", response)
   }
 
   if (payload.stream) {
@@ -206,6 +238,7 @@ const fetchHttpResponses = async (
   body: string,
   headers: Record<string, string>,
   clientSignal?: AbortSignal,
+  personalAccount = false,
 ): Promise<Response> => {
   const transportConfig = getUpstreamTransportConfig()
   const response = await fetchUpstreamWithLifecycle(
@@ -213,6 +246,7 @@ const fetchHttpResponses = async (
     {
       method: "POST",
       headers,
+      redirect: personalAccount ? "error" : undefined,
       body,
     },
     {
@@ -231,6 +265,7 @@ const streamOversizedCompactionOverHttp = async function* (
   payload: ResponsesPayload,
   headers: Record<string, string>,
   clientSignal?: AbortSignal,
+  personalAccount = false,
 ): ResponsesStream {
   const body = JSON.stringify(payload)
   if (Buffer.byteLength(body) > COPILOT_RESPONSES_HTTP_MAX_REQUEST_BYTES) {
@@ -246,9 +281,23 @@ const streamOversizedCompactionOverHttp = async function* (
     body,
     headers,
     clientSignal,
+    personalAccount,
   )
   if (response.ok) {
     yield* createResponsesHttpEventStream(response)
+    return
+  }
+
+  if (personalAccount) {
+    await response.body?.cancel().catch(() => {})
+    const code =
+      response.status === 413 ?
+        "context_length_exceeded"
+      : "copilot_upstream_unavailable"
+    yield createResponsesErrorServerSentEventChunk(
+      "GitHub Copilot could not complete the compaction request.",
+      code,
+    )
     return
   }
 
@@ -288,6 +337,7 @@ export const prepareResponsesWebSocketRequest = (
   preparedHeaders: Record<string, string>,
   options: {
     baseUrl?: string
+    runtime?: State
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
@@ -295,10 +345,12 @@ export const prepareResponsesWebSocketRequest = (
   const initiator = getResponsesWebSocketInitiator(preparedHeaders)
 
   return {
-    headers: copilotWebSocketHeaders(preparedHeaders),
+    headers: copilotWebSocketHeaders(preparedHeaders, options.runtime),
     poolKey: buildResponsesWebSocketPoolKey(payload, options),
     payload: buildResponsesWebSocketPayload(payload, initiator),
-    url: buildResponsesWebSocketUrl(options.baseUrl ?? copilotBaseUrl(state)),
+    url: buildResponsesWebSocketUrl(
+      options.baseUrl ?? copilotBaseUrl(options.runtime ?? state),
+    ),
   }
 }
 
@@ -307,14 +359,19 @@ export const buildResponsesWebSocketPoolKey = (
   {
     requestId,
     subagentMarker,
+    runtime = state,
   }: {
+    runtime?: State
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
 ): string => {
   const tokenFingerprint =
-    state.copilotToken ?
-      createHash("sha256").update(state.copilotToken).digest("hex").slice(0, 16)
+    runtime.copilotToken ?
+      createHash("sha256")
+        .update(runtime.copilotToken)
+        .digest("hex")
+        .slice(0, 16)
     : "missing-token"
   const subagentKey =
     subagentMarker ?
@@ -325,7 +382,8 @@ export const buildResponsesWebSocketPoolKey = (
       ].join(":")
     : "main"
 
-  return [tokenFingerprint, payload.model, requestId, subagentKey]
+  const account = runtime.accountId ? "acct:" + runtime.accountId : "system"
+  return [account, tokenFingerprint, payload.model, requestId, subagentKey]
     .map(encodePoolKeyPart)
     .join("|")
 }

@@ -1,5 +1,10 @@
 import type { Context, MiddlewareHandler } from "hono"
 
+import {
+  copilotAccounts,
+  PERSONAL_COPILOT_KEY_PREFIX,
+} from "./copilot-accounts-store"
+import { getCopilotAccountConfig } from "./copilot-account-config"
 import { getConfig } from "../config"
 import {
   isApiKeyActive,
@@ -12,6 +17,7 @@ export { normalizeApiKeys }
 
 interface AuthMiddlewareOptions {
   getApiKeys?: () => Array<string>
+  allowPersonalCopilotKeys?: boolean
   allowUnauthenticatedPaths?: Array<string>
   allowOptionsBypass?: boolean
   allowWhenNoApiKeys?: boolean
@@ -49,7 +55,8 @@ function normalizeApiKey(apiKey: unknown): string | null {
 export function getConfiguredAdminApiKeys(): Array<string> {
   const config = getConfig()
   const adminApiKey = normalizeApiKey(config.auth?.adminApiKey)
-  return adminApiKey ? [adminApiKey] : []
+  const envKey = normalizeApiKey(process.env.COPILOT_API_ADMIN_API_KEY)
+  return [adminApiKey, envKey].filter((key): key is string => key !== null)
 }
 
 export function getIsolatedApiKeyId(): string | undefined {
@@ -84,13 +91,14 @@ export function extractRequestApiKey(c: Context): string | null {
   return bearerToken || null
 }
 
-function createUnauthorizedResponse(c: Context): Response {
+function createUnauthorizedResponse(c: Context, code?: string): Response {
   c.header("WWW-Authenticate", 'Bearer realm="copilot-api"')
   return c.json(
     {
       error: {
         message: "Unauthorized",
         type: "authentication_error",
+        ...(code === undefined ? {} : { code }),
       },
     },
     401,
@@ -109,13 +117,49 @@ export function createAuthMiddleware(
   const shouldSkipPath = options.shouldSkipPath ?? (() => false)
 
   return async (c, next) => {
-    if (
-      (allowOptionsBypass && c.req.method === "OPTIONS")
-      || shouldSkipPath(c.req.path)
-      || allowUnauthenticatedPaths.includes(c.req.path)
-    ) {
+    if (allowOptionsBypass && c.req.method === "OPTIONS") {
       return next()
     }
+
+    const requestApiKey = extractRequestApiKey(c)
+    if (requestApiKey?.startsWith(PERSONAL_COPILOT_KEY_PREFIX)) {
+      if (options.allowPersonalCopilotKeys === false)
+        return createUnauthorizedResponse(c)
+      if (!getCopilotAccountConfig().configured) {
+        return createUnauthorizedResponse(c, "copilot_upstream_auth_failed")
+      }
+      const context = requestContext.getStore()
+      const key = await copilotAccounts.findApiKey(requestApiKey)
+      if (!context || !key)
+        return createUnauthorizedResponse(c, "personal_copilot_key_invalid")
+      if (
+        key.revoked_at_ms !== null
+        || !key.enabled
+        || key.status === "revoked"
+      ) {
+        return createUnauthorizedResponse(c, "copilot_account_revoked")
+      }
+      if (key.status !== "active") {
+        return createUnauthorizedResponse(c, "copilot_upstream_auth_failed")
+      }
+      context.apiKey = {
+        id: key.id,
+        key: "",
+        name: key.label ?? undefined,
+        enabled: true,
+        allowedModels: ["github-copilot/*"],
+        copilotAccountId: key.account_id,
+        copilotOnly: true,
+      }
+      c.header("X-API-Key-Usage-Isolated", "true")
+      copilotAccounts.touchApiKey(key.id, key.account_id)
+      return next()
+    }
+    if (
+      shouldSkipPath(c.req.path)
+      || allowUnauthenticatedPaths.includes(c.req.path)
+    )
+      return next()
 
     const auth = getApiKeys ? undefined : getConfig().auth
     const apiKeys =
@@ -124,7 +168,6 @@ export function createAuthMiddleware(
       return allowWhenNoApiKeys ? next() : createUnauthorizedResponse(c)
     }
 
-    const requestApiKey = extractRequestApiKey(c)
     if (!requestApiKey) return createUnauthorizedResponse(c)
 
     const key = apiKeys.find((entry) => {

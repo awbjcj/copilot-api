@@ -14,7 +14,11 @@ import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
+import {
+  assertPersonalCopilotModelAvailable,
+  resolveRequestCopilotModels,
+  resolveRequestCopilotState,
+} from "~/lib/providers/copilot-account-runtime"
 import { requestContext } from "~/lib/http/request-context"
 import type { SubagentMarker } from "~/lib/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
@@ -84,8 +88,9 @@ export async function handleCompletionPayload(
   anthropicPayload: AnthropicMessagesPayload,
   dispatchOptions: CompletionPayloadOptions = {},
 ) {
+  const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
   const requestedModel = anthropicPayload.model
-  if (!dispatchOptions.skipModelMapping) {
+  if (!personal && !dispatchOptions.skipModelMapping) {
     anthropicPayload.model = resolveMappedModel(anthropicPayload.model)
   }
   if (anthropicPayload.model !== requestedModel) {
@@ -94,7 +99,7 @@ export async function handleCompletionPayload(
     )
   }
 
-  if (!dispatchOptions.skipWebSearch) {
+  if (!personal && !dispatchOptions.skipWebSearch) {
     const webSearchResult = await tryHandleWebSearch(c, anthropicPayload, {
       logger,
       forwardToProvider: (ctx, payload, provider) =>
@@ -107,7 +112,7 @@ export async function handleCompletionPayload(
     if (webSearchResult) return webSearchResult
   }
 
-  const claudeAutoModel = getClaudeAutoModel(true)
+  const claudeAutoModel = personal ? undefined : getClaudeAutoModel(true)
   const shouldUseClaudeAutoModel = Boolean(
     !dispatchOptions.skipClaudeAutoModel
       && claudeAutoModel
@@ -124,10 +129,13 @@ export async function handleCompletionPayload(
     anthropicPayload.model = resolvedClaudeAutoModel
   }
 
-  const providerModelAlias = await resolveConfiguredProviderModelAlias(
-    anthropicPayload.model,
-    providerMessagesHandlerDependencies.resolveProviderConfig,
-  )
+  const providerModelAlias =
+    personal ? undefined : (
+      await resolveConfiguredProviderModelAlias(
+        anthropicPayload.model,
+        providerMessagesHandlerDependencies.resolveProviderConfig,
+      )
+    )
   if (providerModelAlias) {
     anthropicPayload.model = providerModelAlias.model
     return await handleProviderMessagesForProvider(c, {
@@ -162,7 +170,8 @@ export async function handleCompletionPayload(
   // set "CLAUDE_CODE_SUBAGENT_MODEL": "you small model" also can avoid this
   const anthropicBeta = c.req.header("anthropic-beta")
   logger.debug("Anthropic Beta header:", anthropicBeta)
-  if (!state.tokenBasedBilling && !shouldUseClaudeAutoModel) {
+  const runtime = await resolveRequestCopilotState()
+  if (!personal && !runtime.tokenBasedBilling && !shouldUseClaudeAutoModel) {
     const tools = anthropicPayload.tools
     const noTools = !tools || tools.length === 0
     if (anthropicBeta && noTools && compactType === 0) {
@@ -178,7 +187,7 @@ export async function handleCompletionPayload(
     logger.debug("Compact request type:", compactType)
   }
 
-  if (!state.tokenBasedBilling) {
+  if (!runtime.tokenBasedBilling) {
     const lastMessageCacheControl = getLastMessageContentCacheControl(
       anthropicPayload.messages.at(-1),
     )
@@ -207,7 +216,9 @@ export async function handleCompletionPayload(
   }
   logger.debug("Extracted session ID:", sessionId)
 
+  if (personal) await resolveRequestCopilotModels()
   const selectedModel = findEndpointModel(anthropicPayload.model)
+  assertPersonalCopilotModelAvailable(selectedModel)
   anthropicPayload.model = selectedModel?.id ?? anthropicPayload.model
   appendClaudeContinuationMessage(anthropicPayload)
 

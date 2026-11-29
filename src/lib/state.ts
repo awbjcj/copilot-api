@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto"
 import type { ModelsResponse } from "~/lib/types/models"
 
 export interface State {
+  accountId?: string
+  enterpriseDomain?: string
+  oauthApp?: "default" | "opencode"
   githubToken?: string
   githubTokenSource?: "cli" | "env" | "file"
   userName?: string

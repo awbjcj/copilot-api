@@ -5,6 +5,7 @@ import consola from "consola"
 import { setTimeout as delay } from "node:timers/promises"
 import { serve, type ServerHandler } from "srvx"
 
+import { getCopilotAccountConfig } from "./lib/auth/copilot-account-config"
 import { runProviderSetup } from "./auth"
 import { isGitHubCopilotEnabled } from "./lib/providers/github-copilot-provider"
 import { listEnabledProviders, mergeConfigWithDefaults } from "./lib/config"
@@ -89,6 +90,11 @@ async function setupProviderMode(): Promise<void> {
     throw new Error(
       "No enabled providers found. Enable GitHub Copilot with `copilot-api provider enable github-copilot`, or enable another configured provider.",
     )
+  }
+
+  if (getCopilotAccountConfig().configured) {
+    consola.info("GitHub Copilot is available in personal account mode")
+    return
   }
 
   consola.info("No enabled providers found. Setting one up...")

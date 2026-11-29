@@ -16,9 +16,9 @@ import {
 } from "~/lib/providers/api-config"
 import { getUpstreamTransportConfig } from "~/lib/config"
 import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
-import { HTTPError } from "~/lib/http/error"
+import { CopilotUpstreamError } from "~/lib/http/http-error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { withRequestCopilotState } from "~/lib/providers/copilot-account-runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export const createChatCompletions = async (
@@ -31,67 +31,75 @@ export const createChatCompletions = async (
     compactType?: CompactType
   },
 ) => {
-  if (!state.copilotToken) throw new Error("Copilot token not found")
+  return await withRequestCopilotState(async (runtime) => {
+    if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
-  const enableVision = payload.messages.some(
-    (x) =>
-      typeof x.content !== "string"
-      && x.content?.some((x) => x.type === "image_url"),
-  )
+    const enableVision = payload.messages.some(
+      (x) =>
+        typeof x.content !== "string"
+        && x.content?.some((x) => x.type === "image_url"),
+    )
 
-  // Agent/user check for x-initiator header
-  // Determine if any message is from an agent ("assistant" or "tool")
-  // Refactor `isAgentCall` logic to check only the last message in the history rather than any message. This prevents valid user messages from being incorrectly flagged as agent calls due to previous assistant history, ensuring proper credit consumption for multi-turn conversations.
-  let isAgentCall = false
-  if (payload.messages.length > 0) {
-    const lastMessage = payload.messages.at(-1)
-    if (lastMessage) {
-      isAgentCall = ["assistant", "tool"].includes(lastMessage.role)
+    // Agent/user check for x-initiator header
+    // Determine if any message is from an agent ("assistant" or "tool")
+    // Refactor `isAgentCall` logic to check only the last message in the history rather than any message. This prevents valid user messages from being incorrectly flagged as agent calls due to previous assistant history, ensuring proper credit consumption for multi-turn conversations.
+    let isAgentCall = false
+    if (payload.messages.length > 0) {
+      const lastMessage = payload.messages.at(-1)
+      if (lastMessage) {
+        isAgentCall = ["assistant", "tool"].includes(lastMessage.role)
+      }
     }
-  }
 
-  // Build headers and add x-initiator
-  const headers: Record<string, string> = {
-    ...copilotHeaders(state, options.requestId, enableVision),
-    "x-initiator": isAgentCall ? "agent" : "user",
-  }
+    // Build headers and add x-initiator
+    const headers: Record<string, string> = {
+      ...copilotHeaders(runtime, options.requestId, enableVision),
+      "x-initiator": isAgentCall ? "agent" : "user",
+    }
 
-  prepareInteractionHeaders(
-    options.sessionId,
-    Boolean(options.subagentMarker),
-    headers,
-  )
-
-  prepareForCompact(headers, options.compactType)
-
-  consola.log(`<-- model: ${payload.model}`)
-
-  const transportConfig = getUpstreamTransportConfig()
-  setPluginRequestActualModel(payload.model)
-  const response = await fetchUpstreamWithLifecycle(
-    `${copilotBaseUrl(state)}/chat/completions`,
-    {
-      method: "POST",
+    prepareInteractionHeaders(
+      options.sessionId,
+      Boolean(options.subagentMarker),
       headers,
-      body: JSON.stringify(payload),
-    },
-    {
-      clientSignal: options.clientSignal,
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
-  )
+      runtime,
+    )
 
-  logCopilotRateLimits(response.headers)
+    prepareForCompact(headers, options.compactType, runtime)
 
-  if (!response.ok) {
-    consola.error("Failed to create chat completions", response)
-    throw new HTTPError("Failed to create chat completions", response)
-  }
+    consola.log(`<-- model: ${payload.model}`)
 
-  if (payload.stream) {
-    return events(response)
-  }
+    const transportConfig = getUpstreamTransportConfig()
+    setPluginRequestActualModel(payload.model)
+    const response = await fetchUpstreamWithLifecycle(
+      `${copilotBaseUrl(runtime)}/chat/completions`,
+      {
+        method: "POST",
+        headers,
+        redirect: runtime.accountId ? "error" : undefined,
+        body: JSON.stringify(payload),
+      },
+      {
+        clientSignal: options.clientSignal,
+        headersTimeoutMs: transportConfig.headersTimeoutMs,
+        streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+      },
+    )
 
-  return (await response.json()) as ChatCompletionResponse
+    logCopilotRateLimits(response.headers)
+
+    if (!response.ok) {
+      if (!runtime.accountId)
+        consola.error("Failed to create chat completions", response)
+      throw new CopilotUpstreamError(
+        "Failed to create chat completions",
+        response,
+      )
+    }
+
+    if (payload.stream) {
+      return events(response)
+    }
+
+    return (await response.json()) as ChatCompletionResponse
+  })
 }

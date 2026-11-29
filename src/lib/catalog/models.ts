@@ -1,4 +1,5 @@
-import type { Model } from "~/lib/types/models"
+import { requestContext } from "~/lib/http/request-context-store"
+import type { Model, ModelsResponse } from "~/lib/types/models"
 
 import { state } from "~/lib/state"
 
@@ -20,8 +21,14 @@ export interface NormalizedSdkModelId {
   version: string
 }
 
-export const findEndpointModel = (sdkModelId: string): Model | undefined => {
-  const models = state.models?.data ?? []
+export const findEndpointModel = (
+  sdkModelId: string,
+  modelsOverride?: ModelsResponse,
+): Model | undefined => {
+  const request = requestContext.getStore()
+  const defaultModels = request?.apiKey?.copilotOnly ? undefined : state.models
+  const models =
+    (modelsOverride ?? request?.copilotModels ?? defaultModels)?.data ?? []
   const exactMatch = models.find((m) => m.id === sdkModelId)
   if (exactMatch) {
     return exactMatch

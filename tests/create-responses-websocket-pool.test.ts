@@ -215,10 +215,14 @@ await mock.module("undici", () => ({
 const { state } = await import("~/lib/state")
 const { getConfig, invalidateConfigCache } = await import("~/lib/config")
 const { PATHS } = await import("~/lib/storage/paths")
-const { createResponses, COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES } =
-  await import("~/services/copilot/create-responses")
+const {
+  buildResponsesWebSocketPoolKey,
+  createResponses,
+  COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES,
+} = await import("~/services/copilot/create-responses")
 const {
   createPooledWebSocketStream,
+  evictAccountWebSockets,
   ResponsesWebSocketInactivityTimeoutError,
   ResponsesWebSocketMessageTooLargeError,
   ResponsesWebSocketOpenTimeoutError,
@@ -1141,6 +1145,7 @@ test("Responses websocket buffer overflow emits one error and invalidates the so
 const createTestPooledStream = (
   poolKey: string,
   overrides: {
+    accountId?: string
     maxBufferedBytes?: number
     maxBufferedMessages?: number
     maxMessageBytes?: number
@@ -1155,7 +1160,16 @@ const createTestPooledStream = (
     {
       headers: {},
       payload: overrides.payload ?? { model: "gpt-test" },
-      poolKey: `test-${poolKey}`,
+      poolKey:
+        overrides.accountId ?
+          buildResponsesWebSocketPoolKey(
+            { model: "gpt-test", input: "hello" },
+            {
+              requestId: poolKey,
+              runtime: { ...state, accountId: overrides.accountId },
+            },
+          )
+        : `test-${poolKey}`,
       preparePayload: overrides.preparePayload,
       signal: overrides.signal,
       url: "wss://api.githubcopilot.com/responses",
@@ -1178,6 +1192,28 @@ const createTestPooledStream = (
       terminalChunkMissingMessage: "terminal missing",
     },
   )
+
+test("personal Responses sockets are partitioned and evicted by account", async () => {
+  const options = {
+    requestId: "same-session",
+    runtime: { ...state, accountId: "account-a" },
+  }
+  const payload = { input: "hello", model: "gpt-test" }
+  expect(buildResponsesWebSocketPoolKey(payload, options)).toStartWith(
+    "acct%3Aaccount-a|",
+  )
+  const socketA = { accountId: "account-a" }
+  const socketB = { accountId: "account-b" }
+  await collectStreamChunks(createTestPooledStream("same-session", socketA))
+  await collectStreamChunks(createTestPooledStream("same-session", socketB))
+  expect(MockWebSocket.instances).toHaveLength(2)
+  evictAccountWebSockets("account-a")
+  expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.CLOSED)
+  expect(MockWebSocket.instances[1]?.readyState).toBe(MockWebSocket.OPEN)
+  await collectStreamChunks(createTestPooledStream("same-session", socketB))
+  await collectStreamChunks(createTestPooledStream("same-session", socketA))
+  expect(MockWebSocket.instances).toHaveLength(3)
+})
 
 const delay = async (milliseconds: number): Promise<void> =>
   await new Promise<void>((resolve) => {

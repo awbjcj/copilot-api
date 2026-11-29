@@ -1,13 +1,8 @@
-import path from "node:path"
-
 import { registerProcessCleanup } from "~/lib/process-cleanup"
-import { PATHS } from "~/lib/storage/paths"
+import { getSqliteDbPath } from "~/lib/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { UsageWorker } from "./worker-client"
-
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
-const DEFAULT_DB_FILENAME = "copilot-api.sqlite"
 
 let worker: UsageWorker | undefined
 let closing: Promise<void> | undefined
@@ -15,12 +10,6 @@ let closingWorker = false
 
 const shutdownHooks = new Set<() => void | Promise<void>>()
 const resetHooks = new Set<() => void>()
-
-function getDbPath(): string {
-  return (
-    process.env[DB_PATH_ENV] ?? path.join(PATHS.APP_DIR, DEFAULT_DB_FILENAME)
-  )
-}
 
 export function isTokenUsageStorageEnabled(): boolean {
   return isSqliteRuntimeSupported()
@@ -37,7 +26,7 @@ export function isUsageWorkerFailed(): boolean {
 export function getUsageWorker(): UsageWorker {
   if (closingWorker) throw new Error("SQLite usage store is closing")
   if (!worker) {
-    worker = new UsageWorker(getDbPath())
+    worker = new UsageWorker(getSqliteDbPath())
     registerProcessCleanup(closeUsageStore)
   }
   return worker

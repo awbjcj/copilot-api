@@ -6,6 +6,10 @@ import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { readXaiCredentials } from "~/lib/auth/xai-token"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
+import {
+  getPersonalCopilotUsage,
+  getRequestPersonalCopilotAccount,
+} from "~/lib/providers/copilot-account-runtime"
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
 import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
 import type {
@@ -108,6 +112,7 @@ const copilotQuota = z.object({
   quota_remaining: number.nullish(),
   percent_remaining: number.nullish(),
   unlimited: z.boolean().nullish(),
+  overage_permitted: z.boolean().nullish(),
 })
 const copilotUsage = z.object({
   copilot_plan: z.string().nullish(),
@@ -189,6 +194,7 @@ export function normalizeCopilotUsage(value: unknown): SubscriptionUsage {
       kind: "usage",
       name: labels[id],
       unlimited: quota.unlimited ?? false,
+      overagePermitted: quota.overage_permitted ?? undefined,
       usedPercent:
         quota.unlimited || remainingPercent == null ?
           undefined
@@ -380,10 +386,14 @@ export async function getSubscriptionUsage(
   if (provider === "github-copilot") {
     if (!isGitHubCopilotEnabled()) return null
     const timeout = AbortSignal.timeout(15_000)
-    const usage = await getCopilotUsage(
-      undefined,
-      signal ? AbortSignal.any([signal, timeout]) : timeout,
-    )
+    const account = getRequestPersonalCopilotAccount()
+    const usage =
+      account ?
+        await getPersonalCopilotUsage(account.id, signal, account.keyId)
+      : await getCopilotUsage(
+          undefined,
+          signal ? AbortSignal.any([signal, timeout]) : timeout,
+        )
     return usage ? normalizeCopilotUsage(usage) : null
   }
   const config = await resolveProviderConfig(provider)

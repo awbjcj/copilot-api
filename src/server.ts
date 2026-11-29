@@ -4,6 +4,7 @@ import {
   GATEWAY_INSTANCE_HEADER,
 } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
+import { copilotAccountAdminRoutes } from "./routes/admin/copilot-accounts/route"
 import { clientsAdminRoutes } from "./routes/admin/clients/route"
 import { logsAdminRoutes } from "./routes/admin/logs/route"
 import { providersAdminRoutes } from "./routes/admin/providers/route"
@@ -98,6 +99,10 @@ export function createServer(options: CreateServerOptions = {}): Hono {
       }
     }),
   )
+  server.use("/admin/*", async (c, next) => {
+    await next()
+    c.header("Cache-Control", "no-store")
+  })
   server.use(
     cors({
       ...(networkExposed ? { origin: resolveSameOriginCorsOrigin } : {}),
@@ -116,14 +121,11 @@ export function createServer(options: CreateServerOptions = {}): Hono {
       allowWhenNoApiKeys: !networkExposed,
     }),
   )
-  server.use("/admin/*", async (c, next) => {
-    await next()
-    c.header("Cache-Control", "no-store")
-  })
   server.use(
     "/admin/*",
     createAuthMiddleware({
       getApiKeys: getConfiguredAdminApiKeys,
+      allowPersonalCopilotKeys: false,
       allowUnauthenticatedPaths: [],
       allowWhenNoApiKeys: false,
     }),
@@ -163,6 +165,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
+  server.route("/admin/copilot-accounts", copilotAccountAdminRoutes)
   server.route("/admin/clients", clientsAdminRoutes)
   server.route("/responses", responsesRoutes)
   server.route("/alpha/search", alphaSearchRoutes)

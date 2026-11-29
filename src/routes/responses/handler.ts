@@ -8,6 +8,10 @@ import {
 } from "~/lib/config"
 import { createHandlerLogger, debugJson, debugJsonTail } from "~/lib/logger"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
+import {
+  assertPersonalCopilotModelAvailable,
+  resolveRequestCopilotModels,
+} from "~/lib/providers/copilot-account-runtime"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import { requestContext } from "~/lib/http/request-context"
@@ -75,18 +79,25 @@ export const responsesHandlerDependencies = {
 export const handleResponses = async (c: Context) => {
   const payload = await c.req.json<ResponsesPayload>()
   setPluginRequestModel(payload.model)
+  const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
   const requestedModel = payload.model
-  payload.model = responsesHandlerDependencies.resolveMappedModel(payload.model)
+  if (!personal)
+    payload.model = responsesHandlerDependencies.resolveMappedModel(
+      payload.model,
+    )
   if (payload.model !== requestedModel) {
     consola.debug(
       `Resolved model mapping: ${requestedModel} -> ${payload.model}`,
     )
   }
 
-  const providerModelAlias = await resolveConfiguredProviderModelAlias(
-    payload.model,
-    providerResponsesHandlerDependencies.resolveProviderConfig,
-  )
+  const providerModelAlias =
+    personal ? undefined : (
+      await resolveConfiguredProviderModelAlias(
+        payload.model,
+        providerResponsesHandlerDependencies.resolveProviderConfig,
+      )
+    )
   if (providerModelAlias) {
     payload.model = providerModelAlias.model
     return await handleProviderResponsesForProvider(c, {
@@ -96,11 +107,14 @@ export const handleResponses = async (c: Context) => {
     })
   }
 
-  const taskTitleModel = getCodexTaskTitleModel(
-    c.req.header("user-agent"),
-    payload.input,
-    "copilot",
-  )
+  const taskTitleModel =
+    personal ? undefined : (
+      getCodexTaskTitleModel(
+        c.req.header("user-agent"),
+        payload.input,
+        "copilot",
+      )
+    )
   if (taskTitleModel) payload.model = taskTitleModel
   const publicModel = taskTitleModel ?? requestedModel
 
@@ -124,9 +138,11 @@ export const handleResponses = async (c: Context) => {
 
   const fallbackSessionId = sessionId ?? getUUID(requestId)
   logger.debug("Extracted session ID:", fallbackSessionId)
+  if (personal) await resolveRequestCopilotModels()
   const selectedModel = responsesHandlerDependencies.findEndpointModel(
     payload.model,
   )
+  assertPersonalCopilotModelAvailable(selectedModel)
   payload.model = selectedModel?.id ?? payload.model
   const normalizedReasoningEffort = normalizeResponsesReasoningEffort(
     payload,

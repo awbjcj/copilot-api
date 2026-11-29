@@ -59,11 +59,13 @@ type WebSocketErrorEvent = Parameters<
 type WebSocketMessageListener = (event: { data: unknown }) => void
 
 const websocketPool = new Map<string, PooledWebSocketEntry>()
+const personalWebSockets = new Map<string, Set<PooledWebSocketEntry>>()
 const websocketActiveRequests = new Map<string, number>()
 
 interface PooledWebSocketEntry {
   id: string
   closed: boolean
+  abortOpen?: AbortController
   interruption?: ReturnType<typeof createResponsesWebSocketInterruption>
   idleMessageListener: WebSocketMessageListener | null
   idleTimer: ReturnType<typeof setTimeout> | null
@@ -383,22 +385,36 @@ const createPooledWebSocketEntry = <TPayload, TChunk>(
   request: PooledWebSocketRequest<TPayload>,
   options: PooledWebSocketStreamOptions<TChunk>,
 ): PooledWebSocketEntry => {
+  const personal = request.poolKey.startsWith(encodeURIComponent("acct:"))
+  const abortOpen = personal ? new AbortController() : undefined
+  const signal =
+    abortOpen && request.signal ?
+      AbortSignal.any([abortOpen.signal, request.signal])
+    : (abortOpen?.signal ?? request.signal)
   const websocketPromise = openWebSocket({
     headers: request.headers,
     openErrorMessage: options.openErrorMessage,
     openTimeoutMs: options.openTimeoutMs,
-    signal: request.signal,
+    signal,
     url: request.url,
   })
   const entry: PooledWebSocketEntry = {
     id: randomUUID(),
     closed: false,
+    abortOpen,
     idleMessageListener: null,
     idleTimer: null,
     poolIdleTimeoutMs: options.poolIdleTimeoutMs,
     requestCount: 0,
     websocket: null,
     websocketPromise,
+  }
+
+  if (personal) {
+    const entries =
+      personalWebSockets.get(request.poolKey) ?? new Set<PooledWebSocketEntry>()
+    entries.add(entry)
+    personalWebSockets.set(request.poolKey, entries)
   }
 
   entry.websocketPromise
@@ -413,7 +429,7 @@ const createPooledWebSocketEntry = <TPayload, TChunk>(
     })
     .catch((error: unknown) => {
       removePooledWebSocketEntry(request.poolKey, entry)
-      if (!request.signal?.aborted) {
+      if (!signal?.aborted) {
         consola.warn("", error)
       }
     })
@@ -528,6 +544,15 @@ const decrementPooledWebSocketActiveRequestCount = (poolKey: string): void => {
   }
 }
 
+export function evictAccountWebSockets(accountId: string): void {
+  // Identical encoding to the first field of the Copilot Responses pool key.
+  const prefix = encodeURIComponent("acct:" + accountId) + "|"
+  for (const [key, entries] of personalWebSockets) {
+    if (!key.startsWith(prefix)) continue
+    for (const entry of entries) removePooledWebSocketEntry(key, entry)
+  }
+}
+
 const removePooledWebSocketEntry = (
   poolKey: string,
   entry: PooledWebSocketEntry,
@@ -536,8 +561,13 @@ const removePooledWebSocketEntry = (
   if (entry.closed) return
 
   entry.closed = true
+  const personalEntries = personalWebSockets.get(poolKey)
+  personalEntries?.delete(entry)
+  if (personalEntries?.size === 0) personalWebSockets.delete(poolKey)
   clearPooledWebSocketIdleState(entry)
-  entry.websocketPromise.then(closeWebSocket).catch(() => {})
+  if (entry.websocket) closeWebSocket(entry.websocket)
+  else if (entry.abortOpen) entry.abortOpen.abort()
+  else entry.websocketPromise.then(closeWebSocket).catch(() => {})
 }
 
 const createWebSocketError = (
