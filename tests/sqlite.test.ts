@@ -6,9 +6,16 @@ import path from "node:path"
 import {
   isNodeSqliteSupportedVersion,
   isSqliteRuntimeSupported,
+  openSqliteDatabase,
   SqliteDbStore,
   type SqliteDatabase,
 } from "~/lib/storage/sqlite"
+import {
+  ensurePaths,
+  getSqliteDbPath,
+  PATHS,
+  reconfigurePaths,
+} from "~/lib/storage/paths"
 import { initializeTokenUsageDb } from "~/lib/token-usage/db"
 
 describe("sqlite runtime support", () => {
@@ -122,5 +129,67 @@ describe("SqliteDbStore", () => {
     const walIndex = statements.indexOf("PRAGMA journal_mode = WAL")
     expect(busyIndex).toBeGreaterThanOrEqual(0)
     expect(walIndex).toBeGreaterThan(busyIndex)
+  })
+
+  test("finalizes prepared statements on close so WAL database directories can be removed immediately", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-sqlite-rm-"))
+    const dbPath = path.join(tempDir, "usage.sqlite")
+    const db = await openSqliteDatabase(dbPath)
+    let statement: ReturnType<typeof db.prepare>
+    try {
+      initializeTokenUsageDb(db)
+      statement = db.prepare("SELECT COUNT(*) AS count FROM token_usage_events")
+      statement.get()
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    } finally {
+      db.close?.()
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true })
+    expect(fs.existsSync(tempDir)).toBe(false)
+    expect(() => statement.get()).toThrow()
+  })
+})
+
+describe("storage paths reconfiguration", () => {
+  test("reconfigures PATHS dynamically and ensures nested oauthApp directories", async () => {
+    const originalPaths = { ...PATHS }
+    const originalDbPath = process.env.COPILOT_API_SQLITE_DB_PATH
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-paths-"))
+    try {
+      reconfigurePaths({
+        homeDir: tempDir,
+        oauthApp: "opencode",
+        enterpriseUrl: "https://ghe.example.com",
+      })
+      expect(PATHS.APP_DIR).toBe(tempDir)
+      expect(PATHS.CONFIG_PATH).toBe(path.join(tempDir, "config.json"))
+      expect(PATHS.GITHUB_TOKEN_PATH).toBe(
+        path.join(tempDir, "opencode", "ent_github_token"),
+      )
+      expect(PATHS.CODEX_CREDENTIAL_PATH).toBe(
+        path.join(tempDir, "codex_credentials.json"),
+      )
+      expect(PATHS.XAI_CREDENTIAL_PATH).toBe(
+        path.join(tempDir, "xai_credentials.json"),
+      )
+      delete process.env.COPILOT_API_SQLITE_DB_PATH
+      expect(getSqliteDbPath()).toBe(path.join(tempDir, "copilot-api.sqlite"))
+      const customDbPath = path.join(tempDir, "custom.sqlite")
+      process.env.COPILOT_API_SQLITE_DB_PATH = customDbPath
+      expect(getSqliteDbPath()).toBe(customDbPath)
+
+      await ensurePaths()
+      expect(fs.existsSync(PATHS.GITHUB_TOKEN_PATH)).toBe(true)
+      expect(fs.existsSync(PATHS.CONFIG_PATH)).toBe(true)
+
+      // Default call resolves from environment without throwing.
+      reconfigurePaths()
+    } finally {
+      Object.assign(PATHS, originalPaths)
+      if (originalDbPath === undefined)
+        delete process.env.COPILOT_API_SQLITE_DB_PATH
+      else process.env.COPILOT_API_SQLITE_DB_PATH = originalDbPath
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })
