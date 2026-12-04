@@ -3,7 +3,10 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { State } from "../state"
 import type { ModelsResponse } from "../types/models"
 import type { SubagentMarker } from "./subagent"
-import type { GatewayApiKeyConfig } from "../types/api-key"
+import type {
+  ApiKeyRateLimitLease,
+  GatewayApiKeyConfig,
+} from "../types/api-key"
 import type { RequestEventObserver } from "../types/gateway-plugins"
 import type { RequestTiming } from "../types/token-usage"
 
@@ -12,6 +15,7 @@ export interface RequestContext {
   copilotState?: State
   copilotModels?: ModelsResponse
   apiKeyUsageIds?: Set<string>
+  rateLimitLease?: ApiKeyRateLimitLease
   traceId: string
   startTime: number
   userAgent: string
