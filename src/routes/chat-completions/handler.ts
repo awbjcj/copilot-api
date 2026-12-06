@@ -4,13 +4,13 @@ import type { Context } from "hono"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
-import { resolveMappedModel } from "~/lib/config"
+import { resolveMappedModelTargets } from "~/lib/config"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
   assertPersonalCopilotModelAvailable,
   resolveRequestCopilotModels,
-} from "~/lib/providers/copilot-account-runtime"
+} from "~/services/copilot/account-runtime"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import { requestContext } from "~/lib/http/request-context-store"
@@ -31,6 +31,11 @@ import type {
   Tool,
 } from "~/lib/types/chat-completions"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
+import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
+import {
+  executeWithModelTargetFailover,
+  withUpstreamResponseHeaders,
+} from "~/services/upstream-failover"
 
 const logger = createHandlerLogger("chat-completions-handler")
 
@@ -39,11 +44,35 @@ export const chatCompletionsHandlerDependencies = {
 }
 
 export async function handleCompletion(c: Context) {
-  let payload = await c.req.json<ChatCompletionsPayload>()
-  setPluginRequestModel(payload.model)
+  const originalPayload = await c.req.json<ChatCompletionsPayload>()
+  setPluginRequestModel(originalPayload.model)
   const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
-  const requestedModel = payload.model
-  if (!personal) payload.model = resolveMappedModel(payload.model)
+  const requestedModel = originalPayload.model
+  const targets =
+    personal ? [requestedModel] : resolveMappedModelTargets(requestedModel)
+  const { response } = await executeWithModelTargetFailover({
+    requestedModel,
+    targets,
+    clientSignal: c.req.raw.signal,
+    execute: (targetModel) =>
+      handleCompletionForTarget(
+        c,
+        targets.length > 1 ?
+          { ...structuredClone(originalPayload), model: targetModel }
+        : { ...originalPayload, model: targetModel },
+        requestedModel,
+      ),
+  })
+  return response
+}
+
+async function handleCompletionForTarget(
+  c: Context,
+  initialPayload: ChatCompletionsPayload,
+  requestedModel: string,
+): Promise<Response> {
+  let payload = initialPayload
+  const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
   if (payload.model !== requestedModel) {
     consola.debug(
       `Resolved model mapping: ${requestedModel} -> ${payload.model}`,
@@ -56,10 +85,15 @@ export async function handleCompletion(c: Context) {
     )
   if (providerModelAlias) {
     payload.model = providerModelAlias.model
-    return await handleProviderChatCompletionsForProvider(c, {
+    const response = await handleProviderChatCompletionsForProvider(c, {
       payload,
       provider: providerModelAlias.provider,
     })
+    return withUpstreamResponseHeaders(
+      response,
+      providerModelAlias.provider,
+      payload.model,
+    )
   }
 
   debugJson(logger, "Request payload:", payload)
@@ -69,6 +103,7 @@ export async function handleCompletion(c: Context) {
   }
 
   if (personal) await resolveRequestCopilotModels()
+  else await resolveCopilotRequestRuntime()
   const selectedModel = findEndpointModel(payload.model)
   assertPersonalCopilotModelAvailable(selectedModel)
   payload.model = selectedModel?.id ?? payload.model
@@ -118,11 +153,15 @@ export async function handleCompletion(c: Context) {
         response.copilot_usage?.total_nano_aiu,
       ),
     })
-    return c.json(response)
+    return withUpstreamResponseHeaders(
+      c.json(response),
+      "github-copilot",
+      payload.model,
+    )
   }
 
   logger.debug("Streaming response")
-  return streamSSE(c, async (stream) => {
+  const streamResponse = streamSSE(c, async (stream) => {
     let usage: UsageTokens = {}
 
     try {
@@ -146,6 +185,11 @@ export async function handleCompletion(c: Context) {
       recordUsage(usage)
     }
   })
+  return withUpstreamResponseHeaders(
+    streamResponse,
+    "github-copilot",
+    payload.model,
+  )
 }
 
 const isNonStreaming = (

@@ -1,11 +1,11 @@
 import type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
-} from '../../../src/lib/types/api-key'
+} from '@copilot-api/core/types/api-key'
 export type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
-} from '../../../src/lib/types/api-key'
+} from '@copilot-api/core/types/api-key'
 import type { LangPreference } from '../locales'
 import type {
   ClientAgent,
@@ -21,7 +21,7 @@ export type ClientIntegrationReply<T> = { data: T } | { error: string }
 import type {
   SubscriptionProvider,
   SubscriptionUsage,
-} from '../../../src/lib/types/subscription-usage'
+} from '@copilot-api/core/types/subscription-usage'
 export type { SubscriptionProvider, SubscriptionUsage }
 import type {
   CreatedImage,
@@ -34,13 +34,15 @@ import type { ConfigEditorReply } from '../lib/config-editor-errors'
 import type {
   XaiAuthInfo,
   OAuthAccountSummary,
-} from '../../../src/lib/types/oauth'
+} from '@copilot-api/core/types/oauth'
 export type { XaiAuthInfo }
+import type { TokenUsageUpstreamCredential } from '@copilot-api/core/types/token-usage'
+export type { TokenUsageUpstreamCredential }
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
-} from '../../../src/lib/types/provider-management'
+} from '@copilot-api/core/types/provider-management'
 
 export type {
   ProviderManagementConfig,
@@ -56,6 +58,11 @@ export interface DeviceCodeInfo {
   expires_in: number
 }
 
+export type CopilotDeviceCodeInfo = Pick<
+  DeviceCodeInfo,
+  'user_code' | 'verification_uri'
+>
+
 export type DesktopAuthMode = 'copilot' | 'provider' | 'none'
 
 export interface AuthResult {
@@ -68,6 +75,7 @@ export interface AuthResult {
 
 export interface AuthStatus extends AuthResult {
   mode: DesktopAuthMode
+  copilotExternalSource?: 'cli' | 'env'
 }
 
 export type CodexAccountSummary = OAuthAccountSummary
@@ -78,6 +86,10 @@ export interface CodexLoginInput {
 }
 
 export interface XaiLoginInput {
+  alias?: string
+}
+
+export interface CopilotLoginInput {
   alias?: string
 }
 
@@ -144,9 +156,11 @@ export interface ServerKeysConfigUpdate {
   adminApiKey?: string | null
 }
 
+export type ModelMappingValue = string | string[]
+
 export interface ModelMappingsConfig {
   configPath: string
-  modelMappings: Record<string, string>
+  modelMappings: Record<string, ModelMappingValue>
 }
 
 export interface AppConfigDocument {
@@ -215,6 +229,7 @@ export interface TokenUsageSummary {
   }
   totals: TokenUsageTotals
   byModel: TokenUsageModelSummary[]
+  upstreamCredentials?: TokenUsageUpstreamCredential[]
 }
 
 export interface TokenUsageDailyBucket {
@@ -251,6 +266,7 @@ export interface TokenUsageEventRecord {
   user_agent: string
   session_id: string
   user_id: string
+  upstream_credential?: string | null
   source: 'copilot' | 'provider'
   endpoint: string
   provider_name: string | null
@@ -362,11 +378,21 @@ declare global {
       checkSavedToken: () => Promise<AuthResult>
       configureProvider: (input: ProviderAuthInput) => Promise<AuthResult>
       getModelsDevProviders: () => Promise<Array<ModelsDevProviderOption>>
+      getCopilotAccounts: () => Promise<Array<OAuthAccountSummary>>
+      switchCopilotAccount: (accountId: string) => Promise<AuthResult>
+      removeCopilotAccount: (accountId: string) => Promise<AuthResult>
+      startCopilotLogin: (input?: CopilotLoginInput) => Promise<AuthResult>
+      cancelCopilotLogin: () => Promise<boolean>
+      onCopilotAuth: (
+        callback: (info: CopilotDeviceCodeInfo) => void,
+      ) => () => void
+      onCopilotLoginSaving: (callback: () => void) => () => void
       getCodexAccounts: () => Promise<Array<CodexAccountSummary>>
       switchCodexAccount: (accountId: string) => Promise<AuthResult>
       removeCodexAccount: (accountId: string) => Promise<AuthResult>
       startCodexLogin: (input?: CodexLoginInput) => Promise<AuthResult>
       cancelCodexLogin: () => Promise<boolean>
+      submitCodexCallback?: (callbackUrlOrCode: string) => Promise<void>
       onCodexAuthUrl: (callback: (url: string) => void) => () => void
       onCodexLoginSaving: (callback: () => void) => () => void
       getXaiAccounts: () => Promise<Array<CodexAccountSummary>>
@@ -407,8 +433,12 @@ declare global {
       saveProviderManagementConfig: (
         input: ProviderManagementUpdate,
       ) => Promise<ProviderManagementConfig>
+      deleteProviderManagementConfig: (
+        name: string,
+        revision?: string,
+      ) => Promise<ProviderManagementConfig>
       saveModelMappings: (
-        modelMappings: Record<string, string>,
+        modelMappings: Record<string, ModelMappingValue>,
       ) => Promise<void>
       openUrl: (url: string) => Promise<void>
       fetchUsage: () => Promise<unknown>
@@ -448,22 +478,26 @@ declare global {
       fetchTokenUsage: (
         period: TokenUsagePeriod,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageDaily: (
         period: TokenUsagePeriod,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageEvents: (
         period: TokenUsagePeriod,
         page: number,
         pageSize: number,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageSessions: (
         period: TokenUsagePeriod,
         page: number,
         pageSize: number,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       getServerAuthInfo: () => Promise<ServerAuthInfo>
       getManagedApiKeys: () => Promise<GatewayApiKeyConfig[]>

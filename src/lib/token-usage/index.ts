@@ -1,5 +1,6 @@
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
+import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 
 import { EventBus } from "../plugins/event-bus"
 import type { GatewayApiKeyConfig } from "../config/api-key-config"
@@ -53,6 +54,8 @@ export type {
 
 export interface TokenUsageEventInput extends UsageTokens {
   apiKey?: Pick<GatewayApiKeyConfig, "id" | "name">
+  codexPlanType?: string
+  upstreamCredential?: string | null
   upstreamRequestId?: string | null
   serviceTier?: string | null
   endpoint: TokenUsageEndpoint
@@ -61,6 +64,7 @@ export interface TokenUsageEventInput extends UsageTokens {
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null
+  rootSessionId?: string | null
   sessionId?: string | null
   source: TokenUsageSource
   traceId?: string | null
@@ -120,7 +124,24 @@ function resolveUserId(input: TokenUsageEventInput): string {
   if (input.source === "provider") {
     return input.providerName?.trim() || ""
   }
-  return state.userName?.trim() || ""
+  return getRequestCopilotRuntime().userName?.trim() || ""
+}
+
+function resolveUpstreamCredential(
+  input: Pick<
+    TokenUsageEventInput,
+    "source" | "providerName" | "upstreamCredential"
+  >,
+): string | undefined {
+  if (input.upstreamCredential !== undefined)
+    return input.upstreamCredential ?? undefined
+  const provider =
+    input.source === "copilot" ?
+      GITHUB_COPILOT_PROVIDER
+    : input.providerName?.trim()
+  return provider ?
+      requestContext.getStore()?.upstreamCredentials?.get(provider)
+    : undefined
 }
 
 function toPersistedEvent(
@@ -156,6 +177,12 @@ function toPersistedEvent(
     model: input.model.trim() || "unknown",
     output_tokens: normalizeToken(input.output_tokens),
     provider_name: input.providerName?.trim() || null,
+    root_session_id:
+      input.rootSessionId === null ?
+        null
+      : input.rootSessionId?.trim()
+        || requestContext.getStore()?.rootSessionId?.trim()
+        || null,
     session_id: resolveTokenUsageSessionId(
       input.sessionId,
       input.fallbackSessionId,
@@ -203,7 +230,10 @@ export function recordTokenUsageEvent(input: TokenUsageEventInput): void {
   if (timing) timing.hasUsage = true
   observer?.setSessionId(event.session_id)
   observer?.recordUsage(event)
-  tokenUsageEventBus.publish("token_usage.recorded", event)
+  tokenUsageEventBus.publish("token_usage.recorded", {
+    ...event,
+    upstream_credential: resolveUpstreamCredential(input) ?? null,
+  })
 }
 
 export function createTokenUsageRecorder(
@@ -214,10 +244,12 @@ export function createTokenUsageRecorder(
     ?.pluginRequest?.setSessionId(
       resolveTokenUsageSessionId(options.sessionId, options.fallbackSessionId),
     )
+  const upstreamCredential = resolveUpstreamCredential(options)
   return (usage) => {
     recordTokenUsageEvent({
       ...usage,
       ...options,
+      upstreamCredential,
     })
   }
 }

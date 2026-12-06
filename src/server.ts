@@ -4,6 +4,7 @@ import {
   GATEWAY_INSTANCE_HEADER,
 } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
+import { authAdminRoutes } from "./routes/admin/auth/route"
 import { copilotAccountAdminRoutes } from "./routes/admin/copilot-accounts/route"
 import { clientsAdminRoutes } from "./routes/admin/clients/route"
 import { logsAdminRoutes } from "./routes/admin/logs/route"
@@ -39,6 +40,10 @@ import { responsesRoutes } from "./routes/responses/route"
 import { tokenUsageRoute } from "./routes/token-usage/route"
 import { usageRoute } from "./routes/usage/route"
 import { videoRoutes } from "./routes/videos/route"
+import {
+  UPSTREAM_MODEL_HEADER,
+  UPSTREAM_PROVIDER_HEADER,
+} from "./services/upstream-failover"
 export interface CreateServerOptions {
   networkExposed?: boolean
   getApiKeys?: () => Array<string>
@@ -109,6 +114,8 @@ export function createServer(options: CreateServerOptions = {}): Hono {
       exposeHeaders: [
         "X-API-Key-Usage-Isolated",
         GATEWAY_INSTANCE_HEADER,
+        UPSTREAM_PROVIDER_HEADER,
+        UPSTREAM_MODEL_HEADER,
         "Retry-After",
         "X-RateLimit-Source",
         "X-RateLimit-Limit-Requests",
@@ -158,6 +165,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   )
 
   server.route("/chat/completions", completionRoutes)
+  server.route("/admin/auth", authAdminRoutes)
   server.route("/admin/config", configRoutes)
   server.route("/admin/providers", providersAdminRoutes)
   server.route("/admin/logs", logsAdminRoutes)

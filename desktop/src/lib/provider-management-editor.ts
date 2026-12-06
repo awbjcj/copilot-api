@@ -1,4 +1,8 @@
 import type {
+  ProviderAccountStrategy,
+  ProviderApiKeyStrategy,
+} from '@copilot-api/core/types/config'
+import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
 } from '../types/ipc'
@@ -8,6 +12,9 @@ export interface ProviderDraft {
   name: string
   type: string
   enabled: boolean
+  apiKeyStrategy?: ProviderApiKeyStrategy
+  accountStrategy?: ProviderAccountStrategy
+  removable?: boolean
   mode: ModelSelectionMode
   models: string
 }
@@ -19,6 +26,9 @@ export function createProviderDrafts(
     name: provider.name,
     type: provider.type,
     enabled: provider.enabled,
+    apiKeyStrategy: provider.apiKeyStrategy,
+    accountStrategy: provider.accountStrategy,
+    removable: provider.removable,
     mode:
       provider.agentsModels === undefined ? 'auto'
       : provider.agentsModels.length ? 'selected'
@@ -56,6 +66,18 @@ export function buildProviderManagementUpdate(
       {}
     if (draft.enabled !== previous.enabled) update.enabled = draft.enabled
     if (
+      draft.apiKeyStrategy !== undefined
+      && draft.apiKeyStrategy !== previous.apiKeyStrategy
+    ) {
+      update.apiKeyStrategy = draft.apiKeyStrategy
+    }
+    if (
+      draft.accountStrategy !== undefined
+      && draft.accountStrategy !== previous.accountStrategy
+    ) {
+      update.accountStrategy = draft.accountStrategy
+    }
+    if (
       JSON.stringify(agentsModels)
       !== JSON.stringify(previous.agentsModels ?? null)
     ) {
@@ -64,6 +86,7 @@ export function buildProviderManagementUpdate(
     if (Object.keys(update).length > 0) providers[draft.name] = update
   }
   return {
+    ...(original.revision ? { revision: original.revision } : {}),
     ...(Object.keys(providers).length > 0 ? { providers } : {}),
   }
 }

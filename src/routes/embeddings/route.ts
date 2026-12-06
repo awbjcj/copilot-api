@@ -5,7 +5,7 @@ import { requestContext } from "~/lib/http/request-context-store"
 import {
   assertPersonalCopilotModelAvailable,
   resolveRequestCopilotModels,
-} from "~/lib/providers/copilot-account-runtime"
+} from "~/services/copilot/account-runtime"
 import { forwardError } from "~/lib/http/error"
 import { createCopilotTokenUsageRecorder } from "~/lib/token-usage"
 import {

@@ -1,6 +1,6 @@
 import type { Context } from "hono"
 
-import { resolveRequestCopilotModels } from "~/lib/providers/copilot-account-runtime"
+import { resolveRequestCopilotModels } from "~/services/copilot/account-runtime"
 import { requestContext } from "~/lib/http/request-context-store"
 
 import {
@@ -8,6 +8,8 @@ import {
   getBuiltinProviderModelRecords,
 } from "~/lib/catalog/builtin-provider-models"
 import {
+  getConfig,
+  getModelMappings,
   getRawProviderConfig,
   listEnabledProviders,
   type ProviderConfig,
@@ -36,10 +38,24 @@ import { forwardProviderModels } from "~/services/providers/provider-proxy"
 
 const logger = createHandlerLogger("models-handler")
 const EPOCH_ISO = new Date(0).toISOString()
+const mappedModelSourceId = Symbol("mappedModelSourceId")
 
 export type ClientModel = Record<string, unknown> & {
   id: string
   object: string
+  readonly [mappedModelSourceId]?: string
+}
+
+export function getModelSourceId(
+  model: Record<string, unknown>,
+): string | undefined {
+  const sourceId = (model as { [mappedModelSourceId]?: unknown })[
+    mappedModelSourceId
+  ]
+  if (typeof sourceId === "string" && sourceId.trim()) {
+    return sourceId
+  }
+  return getStringField(model, "id")
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -256,6 +272,7 @@ type ProviderModelSelector = (
 
 interface ModelSelectors {
   includeImageModels?: boolean
+  includeUnlistedModelMappings?: boolean
   selectCopilotModels?: (models: Array<Model>) => Array<Model>
   selectProviderModels?: ProviderModelSelector
 }
@@ -330,7 +347,9 @@ async function getProviderModels(
   includeImageModels = false,
 ): Promise<Array<ClientModel>> {
   try {
-    const providerConfig = await resolveProviderConfig(provider)
+    const providerConfig = await resolveProviderConfig(provider, undefined, {
+      skipOAuthSession: true,
+    })
     if (!providerConfig) return []
 
     const upstreamModels =
@@ -363,6 +382,108 @@ async function getProviderModels(
       providerConfig,
       includeImageModels,
     )
+  }
+}
+
+type ModelMappingValue = string | ReadonlyArray<string>
+
+function resolvePrimaryMappedTarget(target: unknown): string | undefined {
+  if (typeof target === "string") {
+    const trimmed = target.trim()
+    return trimmed || undefined
+  }
+  if (!Array.isArray(target)) return undefined
+  for (const item of target) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (trimmed) return trimmed
+  }
+  return undefined
+}
+
+export interface AppendMappedModelsOptions<T> {
+  getId: (model: T) => string
+  cloneModel: (target: T, alias: string, index: number) => T
+  resolveTarget?: (
+    targetId: string,
+    modelsById: ReadonlyMap<string, T>,
+  ) => T | undefined
+  modelMappings?: Record<string, ModelMappingValue>
+  includeUnlistedModelMappings?: boolean
+}
+
+export function getListedModelMappingIds(): ReadonlySet<string> {
+  const ids = getConfig().listedModelMappings
+  return new Set(Array.isArray(ids) ? ids : [])
+}
+
+export function appendMappedModels<T>(
+  models: Array<T>,
+  options: AppendMappedModelsOptions<T>,
+): { models: Array<T>; addedIds: Array<string> } {
+  const mappings = options.modelMappings ?? getModelMappings()
+  const entries = Object.entries(mappings)
+  const listedIds =
+    options.includeUnlistedModelMappings ? undefined : (
+      getListedModelMappingIds()
+    )
+  if (entries.length === 0 || listedIds?.size === 0) {
+    return { models, addedIds: [] }
+  }
+
+  const modelsById = new Map<string, T>()
+  const seenIds = new Set<string>()
+  for (const model of models) {
+    const id = options.getId(model)
+    modelsById.set(id, model)
+    seenIds.add(id)
+  }
+
+  const mappedModels: Array<T> = []
+  const addedIds: Array<string> = []
+  for (const [alias, rawTarget] of entries) {
+    if (listedIds && !listedIds.has(alias)) continue
+    const targetId = resolvePrimaryMappedTarget(rawTarget)
+    if (!alias || alias !== alias.trim() || !targetId || seenIds.has(alias)) {
+      continue
+    }
+
+    const target =
+      modelsById.get(targetId)
+      ?? modelsById.get(toClientModelId(targetId))
+      ?? options.resolveTarget?.(targetId, modelsById)
+    if (!target) continue
+
+    seenIds.add(alias)
+    addedIds.push(alias)
+    mappedModels.push(options.cloneModel(target, alias, mappedModels.length))
+  }
+
+  if (mappedModels.length === 0) {
+    return { models, addedIds }
+  }
+
+  return {
+    models: [...models, ...mappedModels],
+    addedIds,
+  }
+}
+
+function cloneMappedClientModel(
+  target: ClientModel,
+  alias: string,
+): ClientModel {
+  const sourceId = getModelSourceId(target) ?? target.id
+  return {
+    ...target,
+    id: alias,
+    display_name: alias,
+    is_model_mapping: true,
+    ...(typeof target.name === "string" ? { name: alias } : {}),
+    ...(typeof target.claude_model_id === "string" ?
+      { claude_model_id: alias.endsWith("[1m]") ? alias : `${alias}[1m]` }
+    : {}),
+    [mappedModelSourceId]: sourceId,
   }
 }
 
@@ -420,10 +541,15 @@ export async function getAggregatedModels(
     ),
   )
 
-  return deduplicateModels(
+  const deduplicated = deduplicateModels(
     [...copilotModels, ...copilotImages, ...providerModelsByProvider.flat()],
     (model) => model.id,
   )
+  return appendMappedModels(deduplicated, {
+    getId: (model) => model.id,
+    cloneModel: cloneMappedClientModel,
+    includeUnlistedModelMappings: selectors.includeUnlistedModelMappings,
+  }).models
 }
 
 function selectAgentCopilotModels(models: Array<Model>): Array<Model> {

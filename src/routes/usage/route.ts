@@ -1,12 +1,12 @@
+import consola from "consola"
 import { Hono } from "hono"
 
 import { forwardError } from "~/lib/http/error"
 import {
   getPersonalCopilotUsage,
   getRequestPersonalCopilotAccount,
-} from "~/lib/providers/copilot-account-runtime"
-
-import { getCopilotUsage } from "~/services/github/get-copilot-usage"
+} from "~/services/copilot/account-runtime"
+import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
 import { getSubscriptionUsage } from "~/services/subscription-usage"
 
 export const usageRoute = new Hono()
@@ -46,11 +46,11 @@ usageRoute.get("/", async (c) => {
         ),
       )
     }
-    const usage = await getCopilotUsage()
+    const usage = await getCopilotUsage(undefined, c.req.raw.signal)
     return c.json(usage)
   } catch (error) {
     if (getRequestPersonalCopilotAccount()) return await forwardError(c, error)
-    console.error("Error fetching Copilot usage:", error)
-    return c.json({ error: "Failed to fetch Copilot usage" }, 500)
+    consola.error("Error fetching Copilot usage:", error)
+    return c.json({ error: "Failed to fetch Copilot usage" }, 502)
   }
 })

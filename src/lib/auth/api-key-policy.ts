@@ -261,4 +261,5 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
       activeLease.release()
     }
   }
+  return
 }

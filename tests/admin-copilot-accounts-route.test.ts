@@ -12,7 +12,7 @@ import { join } from "node:path"
 
 import { copilotAccounts } from "~/lib/auth/copilot-accounts-store"
 import { invalidateConfigCache } from "~/lib/config/config-store"
-import { invalidateCopilotAccountRuntime } from "~/lib/providers/copilot-account-runtime"
+import { invalidateCopilotAccountRuntime } from "~/services/copilot/account-runtime"
 import { state } from "~/lib/state"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import { PATHS } from "~/lib/storage/paths"

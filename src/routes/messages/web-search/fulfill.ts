@@ -39,6 +39,8 @@ import type {
   ResponsesStream,
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
+import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 
 import type {
   AnthropicContentBlockStartEvent,
@@ -384,6 +386,8 @@ export const handleWebSearchViaResponses = async (
     model: webSearchModel,
   })
 
+  setRequestUpstreamQuotaTarget(webSearchModel)
+  await resolveCopilotRequestRuntime()
   const selectedModel: Model | undefined = findEndpointModel(webSearchModel)
   const { vision, initiator } = getResponsesRequestOptions(responsesPayload)
   const transport =

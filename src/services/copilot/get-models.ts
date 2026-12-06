@@ -9,12 +9,17 @@ import { CopilotUpstreamError } from "~/lib/http/http-error"
 import { state, type State } from "~/lib/state"
 import type { ModelsResponse } from "~/lib/types/models"
 
-export const getModels = async (runtime: State = state) => {
-  consola.info(`Fetching models from ${copilotBaseUrl(runtime)}/models`)
-  const response = await fetch(`${copilotBaseUrl(runtime)}/models`, {
+export const getModels = async (
+  runtime: State = state,
+  signal?: AbortSignal,
+) => {
+  const url = `${copilotBaseUrl(runtime)}/models`
+  consola.info(`Fetching models from ${url}`)
+  const response = await fetch(url, {
     headers: copilotModelsHeaders(runtime),
     redirect: runtime.accountId ? "error" : undefined,
-    signal: runtime.accountId ? AbortSignal.timeout(15_000) : undefined,
+    signal:
+      signal ?? (runtime.accountId ? AbortSignal.timeout(15_000) : undefined),
   })
 
   if (!response.ok) {

@@ -11,6 +11,8 @@ import { getProviderAgentModels } from "~/lib/config/provider-management"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
+  getListedModelMappingIds,
+  getModelSourceId,
   getRecordField,
   getStringField,
   type ClientModel,
@@ -144,26 +146,29 @@ export function createAntigravityModelCatalog(
   getProviderConfig: (name: string) => ResolvedProviderConfig | null,
 ) {
   const modelsById = new Map(models.map((model) => [model.id, model]))
+  const listedMappings = getListedModelMappingIds()
   const listedVariantIds = new Set<string>()
   const visibleModelIds = new Set<string>()
   const attachmentModels = new Set<string>()
   const variants = new Map<string, AntigravityModelVariant>()
   const entriesByModel = models.map((model) => {
-    const alias = parseProviderModelAlias(model.id)
+    const sourceId = getModelSourceId(model) ?? model.id
+    const alias = parseProviderModelAlias(sourceId)
     const provider = alias ? getProviderConfig(alias.provider) : null
-    const copilotModel = provider ? undefined : findEndpointModel(model.id)
+    const copilotModel = provider ? undefined : findEndpointModel(sourceId)
     const providerName =
       provider?.name
       ?? (copilotModel ? GITHUB_COPILOT_PROVIDER : alias?.provider)
       ?? GITHUB_COPILOT_PROVIDER
-    const modelId = copilotModel?.id ?? alias?.model ?? model.id
+    const modelId = copilotModel?.id ?? alias?.model ?? sourceId
     const config = provider ?? getRawProviderConfig(providerName)
     const agentModels = getProviderAgentModels(config)
     if (
-      agentModels === undefined
-      || agentModels.includes(modelId)
-      || (providerName === GITHUB_COPILOT_PROVIDER
-        && agentModels.includes(model.id))
+      (sourceId === model.id || listedMappings.has(model.id))
+      && (agentModels === undefined
+        || agentModels.includes(modelId)
+        || (providerName === GITHUB_COPILOT_PROVIDER
+          && agentModels.includes(sourceId)))
     ) {
       visibleModelIds.add(model.id)
     }
@@ -220,7 +225,7 @@ export function createAntigravityModelCatalog(
     variants,
     attachmentModels,
   )
-  // Keep all aliases routable. The provider selection controls discovery.
+  // Keep all aliases routable while applying both listing selections.
   const visibleEntries = catalog.entries.filter(({ id }) => {
     const originalId = catalog.mediaAliases.get(id) ?? id
     return visibleModelIds.has(variants.get(originalId)?.model ?? originalId)

@@ -13,13 +13,13 @@ import {
   pollPersonalCopilotDeviceAuth,
   requireCopilotAccountConfiguration,
   startPersonalCopilotDeviceAuth,
-} from "~/lib/auth/copilot-device-auth"
+} from "~/services/auth/copilot-device-auth"
 import { forwardError } from "~/lib/http/error"
 import { HTTPError } from "~/lib/http/http-error"
 import {
   getPersonalCopilotUsage,
   invalidateCopilotAccountRuntime,
-} from "~/lib/providers/copilot-account-runtime"
+} from "~/services/copilot/account-runtime"
 import { normalizeCopilotUsage } from "~/services/subscription-usage"
 
 export const copilotAccountAdminRoutes = new Hono()

@@ -18,7 +18,8 @@ import { getUpstreamTransportConfig } from "~/lib/config"
 import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
 import { CopilotUpstreamError } from "~/lib/http/http-error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { withRequestCopilotState } from "~/lib/providers/copilot-account-runtime"
+import { withRequestCopilotState } from "~/services/copilot/account-runtime"
+import { observeCopilotHttpQuota } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 const MIB = 1024 * 1024
@@ -104,8 +105,10 @@ export const createChatCompletions = async (
     logCopilotRateLimits(response.headers)
 
     if (!response.ok) {
-      if (!runtime.accountId)
+      if (!runtime.accountId) {
+        await observeCopilotHttpQuota(response, payload.model)
         consola.error("Failed to create chat completions", response)
+      }
       throw new CopilotUpstreamError(
         "Failed to create chat completions",
         response,

@@ -15,6 +15,7 @@ import { HTTPError } from "~/lib/http/error"
 
 import { debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { type TokenUsageEndpoint } from "~/lib/token-usage"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 
@@ -83,6 +84,7 @@ export async function handleProviderMessagesForProvider(
     payload: AnthropicMessagesPayload
     provider: string
     forwardStructuredOutput?: boolean
+    hasFallbackTargets?: boolean
     omitTrailingThinkingSignature?: boolean
     usageEndpoint?: TokenUsageEndpoint
   },
@@ -91,9 +93,11 @@ export async function handleProviderMessagesForProvider(
     payload,
     provider,
     forwardStructuredOutput,
+    hasFallbackTargets,
     omitTrailingThinkingSignature,
     usageEndpoint,
   } = options
+  setRequestUpstreamQuotaTarget(payload.model)
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
   if (!configuredProvider) {
@@ -149,6 +153,7 @@ export async function handleProviderMessagesForProvider(
 
       return await handleOpenAIResponsesProviderMessages(c, {
         forwardStructuredOutput,
+        hasFallbackTargets,
         modelConfig,
         payload,
         provider,

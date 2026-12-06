@@ -8,10 +8,10 @@ import {
 import { readApiKeyQuotaLedger } from "~/lib/auth/api-key-quota-store"
 import { openSqliteDatabase, type SqliteDatabase } from "~/lib/storage/sqlite"
 import {
-  apiKeyUsageTable,
   closeUsageDatabase,
   getUsageDb,
   initializeTokenUsageDb,
+  tokenUsageTable,
 } from "~/lib/token-usage/db"
 import {
   deleteExpiredUsageEvents,
@@ -44,10 +44,12 @@ import {
   closeUsageStore,
   getUsageWorker,
   isUsageWorkerFailed,
+  usageRuntimeDependencies,
 } from "~/lib/token-usage/runtime"
 import { usageDatabaseOperations } from "~/lib/token-usage/operations"
 import {
   InlineUsageWorker,
+  UsageWorker,
   type UsageDatabaseHandlers,
 } from "~/lib/token-usage/worker-client"
 import type {
@@ -139,6 +141,24 @@ describe("token usage db module", () => {
         cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0
       )
     `)
+    db.exec(`
+      CREATE TABLE api_key_video_jobs (
+        provider_name TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        api_key_id TEXT NOT NULL,
+        api_key_name TEXT,
+        model TEXT NOT NULL,
+        trace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        settled INTEGER NOT NULL DEFAULT 0,
+        next_poll_at_ms INTEGER,
+        PRIMARY KEY (provider_name, request_id)
+      );
+      INSERT INTO api_key_video_jobs (provider_name, request_id, api_key_id, model, trace_id, session_id)
+      VALUES ('xai', 'legacy', 'key', 'video', 'trace', 'session');
+      INSERT INTO token_usage_events (created_at_ms, created_at_utc, trace_id, source, endpoint, model)
+      VALUES (1, '1970-01-01T00:00:00.001Z', 'trace', 'provider', 'responses', 'model');
+    `)
 
     initializeTokenUsageDb(db)
     const columns = db
@@ -150,18 +170,35 @@ describe("token usage db module", () => {
     expect(columns).toContain("api_key_cost_nanos")
     expect(columns).toContain("request_id")
     expect(columns).toContain("upstream_request_id")
+    expect(columns).toContain("upstream_credential")
+    expect(columns).toContain("root_session_id")
+    expect(
+      db.prepare("SELECT root_session_id FROM token_usage_events").get()
+        ?.root_session_id,
+    ).toBeNull()
+    expect(
+      db.prepare("SELECT upstream_credential FROM token_usage_events").get()
+        ?.upstream_credential,
+    ).toBeNull()
+    expect(
+      readVideoUsageJob(db, "xai", "legacy")?.upstream_credential,
+    ).toBeNull()
+    expect(readVideoUsageJob(db, "xai", "legacy")).toMatchObject({
+      oauth_account_id: null,
+      root_session_id: null,
+    })
     expect(columns).toContain("first_token_ms")
     expect(columns).toContain("duration_ms")
     expect(columns).toContain("request_outcome")
     expect(columns).toContain("user_agent")
   })
 
-  test("builds scoped apiKeyUsageTable SQL and guards worker-only getUsageDb", async () => {
-    expect(apiKeyUsageTable(undefined)).toBe("token_usage_events")
-    expect(apiKeyUsageTable(null)).toBe(
+  test("builds scoped usage table SQL and guards worker-only getUsageDb", async () => {
+    expect(tokenUsageTable()).toBe("token_usage_events")
+    expect(tokenUsageTable({ apiKeyId: null })).toBe(
       "(SELECT * FROM token_usage_events WHERE api_key_id IS NULL)",
     )
-    expect(apiKeyUsageTable("key'1")).toBe(
+    expect(tokenUsageTable({ apiKeyId: "key'1" })).toBe(
       "(SELECT * FROM token_usage_events WHERE api_key_id = 'key''1')",
     )
 
@@ -219,14 +256,18 @@ describe("token usage period helpers", () => {
       endMs: nowMs + 1,
       startMs: nowMs + 1,
     })
-    expect(getPeriodRangeFromDb(db, "today", now, "k1").apiKeyId).toBe("k1")
+    expect(
+      getPeriodRangeFromDb(db, "today", now, { apiKeyId: "k1" }).apiKeyId,
+    ).toBe("k1")
 
     const earliestMs = new Date(2026, 5, 15, 8, 0, 0, 0).getTime()
     await writeTokenUsageEvent(
       makeEvent({ api_key_id: "k1", created_at_ms: earliestMs }),
       db,
     )
-    expect(getPeriodRangeFromDb(db, "lifetime", now, "k1")).toEqual({
+    expect(
+      getPeriodRangeFromDb(db, "lifetime", now, { apiKeyId: "k1" }),
+    ).toEqual({
       apiKeyId: "k1",
       endMs: nowMs + 1,
       startMs: earliestMs,
@@ -564,7 +605,7 @@ describe("token usage queries module", () => {
     const scopedSummary = await queryTokenUsageSummary(
       "lifetime",
       nowMs,
-      "key-a",
+      { apiKeyId: "key-a" },
       db,
     )
     expect(scopedSummary.totals.request_count).toBe(3)
@@ -781,6 +822,111 @@ describe("api-key-quota-runtime and retention lifecycle", () => {
       if (previousInline === undefined)
         Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
       else process.env.COPILOT_API_SQLITE_INLINE = previousInline
+    }
+  })
+
+  test("restarts a failed usage worker with crash-loop backoff and resets after healthy uptime", async () => {
+    const previousInline = process.env.COPILOT_API_SQLITE_INLINE
+    const previousNow = usageRuntimeDependencies.now
+    let now = 100_000
+    usageRuntimeDependencies.now = () => now
+
+    try {
+      process.env[DB_PATH_ENV] = ":memory:"
+      process.env.COPILOT_API_SQLITE_INLINE = "1"
+      await closeUsageStore()
+
+      const first = getUsageWorker()
+      expect(isUsageWorkerFailed()).toBe(false)
+
+      // First failure restarts immediately.
+      await first.terminate()
+      expect(isUsageWorkerFailed()).toBe(true)
+
+      now += 100
+      const second = getUsageWorker()
+      expect(second).not.toBe(first)
+      expect(isUsageWorkerFailed()).toBe(false)
+      expect(await second.execute("readQuotaBuckets", 0, 0)).toEqual([])
+
+      // Second rapid failure stays in 1s backoff window without respawning.
+      await second.terminate()
+      now += 500
+      expect(getUsageWorker()).toBe(second)
+      expect(isUsageWorkerFailed()).toBe(true)
+
+      // Once backoff elapses, a third worker spawns and backoff doubles to 2s.
+      now += 500
+      const third = getUsageWorker()
+      expect(third).not.toBe(second)
+      expect(isUsageWorkerFailed()).toBe(false)
+
+      await third.terminate()
+      now += 1_500
+      expect(getUsageWorker()).toBe(third)
+
+      now += 500
+      const fourth = getUsageWorker()
+      expect(fourth).not.toBe(third)
+
+      // After surviving past the 30s healthy window, backoff resets to 1s.
+      now += 35_000
+      await fourth.terminate()
+      const fifth = getUsageWorker()
+      expect(fifth).not.toBe(fourth)
+      expect(await fifth.execute("readQuotaBuckets", 0, 0)).toEqual([])
+
+      // Closing an already-failed worker cleans up cleanly without rejecting.
+      await fifth.terminate()
+      await closeUsageStore()
+      expect(isUsageWorkerFailed()).toBe(false)
+    } finally {
+      usageRuntimeDependencies.now = previousNow
+      await closeUsageStore()
+      if (previousInline === undefined)
+        Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
+      else process.env.COPILOT_API_SQLITE_INLINE = previousInline
+    }
+  })
+
+  test("normalizes Error and non-Error worker error events in UsageWorker", async () => {
+    const stringWorker = new UsageWorker(":memory:")
+    const errorWorker = new UsageWorker(":memory:")
+    try {
+      const stringEmitter = (
+        stringWorker as unknown as {
+          worker: { emit: (event: string, value: unknown) => boolean }
+        }
+      ).worker
+      stringEmitter.emit("error", "worker exploded")
+      expect(stringWorker.failed).toBe(true)
+      let stringErr: unknown
+      try {
+        await stringWorker.execute("flushApiKeyQuotas")
+      } catch (error) {
+        stringErr = error
+      }
+      expect(stringErr).toBeInstanceOf(Error)
+      expect((stringErr as Error).message).toBe("worker exploded")
+
+      const realError = new Error("native crash")
+      const errorEmitter = (
+        errorWorker as unknown as {
+          worker: { emit: (event: string, value: unknown) => boolean }
+        }
+      ).worker
+      errorEmitter.emit("error", realError)
+      expect(errorWorker.failed).toBe(true)
+      let caughtRealError: unknown
+      try {
+        await errorWorker.execute("flushApiKeyQuotas")
+      } catch (error) {
+        caughtRealError = error
+      }
+      expect(caughtRealError).toBe(realError)
+    } finally {
+      await stringWorker.terminate()
+      await errorWorker.terminate()
     }
   })
 })

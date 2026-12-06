@@ -23,7 +23,8 @@ import {
   requestContext,
   setPluginRequestActualModel,
 } from "~/lib/http/request-context"
-import { withRequestCopilotState } from "~/lib/providers/copilot-account-runtime"
+import { withRequestCopilotState } from "~/services/copilot/account-runtime"
+import { observeCopilotHttpQuota } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export type MessagesStream = ReturnType<typeof events>
@@ -163,8 +164,10 @@ export const createMessages = async (
     logCopilotRateLimits(response.headers)
 
     if (!response.ok) {
-      if (!runtime.accountId)
+      if (!runtime.accountId) {
+        await observeCopilotHttpQuota(response, payload.model)
         consola.error("Failed to create messages", response)
+      }
       throw new CopilotUpstreamError("Failed to create messages", response)
     }
 

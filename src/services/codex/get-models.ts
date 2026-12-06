@@ -1,6 +1,9 @@
 import type { Model, ModelsResponse } from "~/lib/types/models"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
-import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
+import {
+  buildCodexRequestHeaders,
+  type CodexAuthContext,
+} from "~/services/codex/create-responses"
 
 interface CodexModelDefinition {
   contextWindow: number
@@ -114,8 +117,9 @@ export function resolveCodexModelsUrl(requestUrl: string): string {
 export async function forwardCodexModels(
   requestUrl: string,
   requestHeaders: Headers,
+  auth?: CodexAuthContext,
 ): Promise<Response> {
-  const headers = buildCodexRequestHeaders(requestHeaders)
+  const headers = buildCodexRequestHeaders(requestHeaders, auth)
   if (!headers.has("accept")) {
     headers.set("accept", "application/json")
   }

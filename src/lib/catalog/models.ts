@@ -1,7 +1,7 @@
 import { requestContext } from "~/lib/http/request-context-store"
 import type { Model, ModelsResponse } from "~/lib/types/models"
 
-import { state } from "~/lib/state"
+import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
 
 /**
  * Converts a Copilot upstream model ID to a client-friendly ID that Claude Code
@@ -26,7 +26,8 @@ export const findEndpointModel = (
   modelsOverride?: ModelsResponse,
 ): Model | undefined => {
   const request = requestContext.getStore()
-  const defaultModels = request?.apiKey?.copilotOnly ? undefined : state.models
+  const defaultModels =
+    request?.apiKey?.copilotOnly ? undefined : getRequestCopilotRuntime().models
   const models =
     (modelsOverride ?? request?.copilotModels ?? defaultModels)?.data ?? []
   const exactMatch = models.find((m) => m.id === sdkModelId)

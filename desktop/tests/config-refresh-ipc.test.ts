@@ -11,15 +11,16 @@ import type { BrowserWindow } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PATHS } from '../../src/lib/storage/paths'
+import { PATHS } from '@copilot-api/runtime/storage/paths'
 import { VIDEO_IMAGE_MAX_BYTES } from '../electron/compress-video-image'
 
 import * as serverAuth from '../electron/server-auth-config'
 import * as settingsStore from '../electron/settings-store'
-import * as providerManagement from '../../src/lib/config/provider-management'
-import { CodexOAuthError } from '../../src/lib/auth/oauth/codex'
-import { XaiOAuthError } from '../../src/lib/auth/oauth/xai'
-import * as xaiToken from '../../src/lib/auth/xai-token'
+import * as providerManagement from '@copilot-api/runtime/config/provider-management'
+import { CodexOAuthError } from '@copilot-api/runtime/auth/oauth/codex'
+import { XaiOAuthError } from '@copilot-api/runtime/auth/oauth/xai'
+import * as xaiToken from '@copilot-api/runtime/auth/xai-token'
+import * as copilotAccounts from '@copilot-api/runtime/auth/copilot-accounts'
 import type {
   AppConfigDocument,
   AppConfigSaveResult,
@@ -176,6 +177,12 @@ beforeEach(async () => {
     configPath: 'test-config.json',
     providers: [],
   })
+  spyOn(providerManagement, 'deleteProviderManagementConfig').mockResolvedValue(
+    {
+      configPath: 'test-config.json',
+      providers: [],
+    },
+  )
   const result = {
     success: true,
     mode: 'provider' as const,
@@ -203,6 +210,12 @@ beforeEach(async () => {
   spyOn(auth, 'getGitHubUser').mockResolvedValue('test-user')
   spyOn(auth, 'getCopilotAccountType').mockResolvedValue('individual')
   spyOn(auth, 'saveToken').mockResolvedValue(undefined)
+  spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+    accountId: '1',
+    login: 'test-user',
+    active: true,
+    accountType: 'individual',
+  })
   spyOn(auth, 'clearToken').mockResolvedValue(undefined)
   spyOn(auth, 'readToken').mockResolvedValue(null)
   spyOn(providerAuth, 'getEnabledDesktopProviders').mockReturnValue(['codex'])
@@ -258,6 +271,10 @@ describe('desktop provider management IPC', () => {
       spyOn(providerManagement, 'saveProviderManagementConfig').mockReturnValue(
         config,
       )
+      spyOn(
+        providerManagement,
+        'deleteProviderManagementConfig',
+      ).mockResolvedValue(config)
 
       const expected = {
         ...config,
@@ -269,9 +286,17 @@ describe('desktop provider management IPC', () => {
       expect(await invoke('config:save-provider-management', {})).toEqual(
         expected,
       )
-      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(
+        await invoke('config:delete-provider-management', 'codex'),
+      ).toEqual(expected)
+      expect(fetch).toHaveBeenCalledTimes(2)
     },
   )
+  test('rejects non-string provider name on delete', async () => {
+    await expect(
+      invoke('config:delete-provider-management', 123),
+    ).rejects.toThrow('Provider name must be a string')
+  })
 })
 
 describe('desktop model discovery IPC', () => {
@@ -1021,6 +1046,7 @@ describe('desktop saves automatically refresh the running gateway', () => {
 
   const updates: Array<[string, unknown]> = [
     ['config:save-provider-management', {}],
+    ['config:delete-provider-management', 'codex'],
     ['auth:configure-provider', {}],
     ['auth:switch-codex-account', 'account-id'],
     ['auth:remove-codex-account', 'account-id'],
@@ -1043,7 +1069,11 @@ describe('desktop saves automatically refresh the running gateway', () => {
   })
 
   test('completes GitHub sign-in when the running service cannot refresh', async () => {
-    spyOn(auth, 'getCopilotAccountType').mockResolvedValue('business')
+    spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+      accountId: '1',
+      active: true,
+      accountType: 'business',
+    })
     spyOn(globalThis, 'fetch').mockRejectedValueOnce(
       new Error('connection failed'),
     )
@@ -1055,6 +1085,90 @@ describe('desktop saves automatically refresh the running gateway', () => {
     // when a failed refresh no longer aborts the sign-in flow.
     expect(settings.accountType).toBe('business')
     expect(activeAdminApiKey).toBe('old-admin')
+  })
+
+  test('lets the running gateway validate a Copilot account before selecting it', async () => {
+    await invoke('server:start', 4141, 'provider')
+    keys.adminApiKey = 'external-admin'
+    const select = spyOn(
+      copilotAccounts,
+      'selectCopilotAccount',
+    ).mockResolvedValue({ accountId: '2', active: true })
+    spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json(
+        { error: { message: 'Copilot access expired' } },
+        { status: 401 },
+      ),
+    )
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: false,
+      error: 'Copilot access expired',
+    })
+    expect(fetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:4141/admin/config/reload',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          'x-api-key': 'old-admin',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ copilotAccountId: '2' }),
+      }),
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(select).not.toHaveBeenCalled()
+    running = false
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(select).toHaveBeenCalledWith('2')
+  })
+
+  test('keeps the running account when an inactive Copilot credential is saved', async () => {
+    spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+      accountId: '2',
+      active: false,
+      accountType: 'individual',
+    })
+    expect(await invoke('auth:save-token', 'other-github-token')).toEqual({
+      success: true,
+      mode: 'none',
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  test('uses the running admin key for a Copilot switch while a disk key rotation is pending', async () => {
+    await invoke('server:start', 4141, 'provider')
+    keys.adminApiKey = 'external-admin'
+    const reload = Object.assign(
+      (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const key = new Headers(init?.headers).get('x-api-key')
+        return Promise.resolve(
+          key === 'old-admin' ?
+            Response.json({ reloaded: true })
+          : Response.json(
+              { error: { message: 'Unauthorized' } },
+              {
+                status: 401,
+                headers: { 'www-authenticate': 'Bearer realm="copilot-api"' },
+              },
+            ),
+        )
+      },
+      { preconnect: () => {} },
+    )
+    spyOn(globalThis, 'fetch').mockImplementationOnce(reload)
+
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(activeAdminApiKey).toBe('old-admin')
+    await invoke('config:save-provider-management', {})
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(activeAdminApiKey).toBe('external-admin')
   })
 
   test('does not save a cancelled device token waiting behind another credential update', async () => {
@@ -1319,6 +1433,39 @@ describe('desktop token usage sessions', () => {
       'today',
       2,
       5,
+    )
+    const upstream = { provider: 'xai', credential: 'oauth2:subject' }
+    await preloadApi.fetchTokenUsage('today', undefined, upstream)
+    await preloadApi.fetchTokenUsageDaily('today', 'client', upstream)
+    await preloadApi.fetchTokenUsageEvents('today', 1, 10, 'client', upstream)
+    await preloadApi.fetchTokenUsageSessions('today', 2, 5, 'client', upstream)
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage',
+      'today',
+      undefined,
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage-daily',
+      'today',
+      'client',
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage-events',
+      'today',
+      1,
+      10,
+      'client',
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenLastCalledWith(
+      'server:fetch-token-usage-sessions',
+      'today',
+      2,
+      5,
+      'client',
+      upstream,
     )
   })
 })
@@ -1724,9 +1871,16 @@ describe('IPC submodules: shared, server-usage and window-shell', () => {
     await invoke('server:fetch-token-usage-daily', 'last_7_days', 'k1')
     await invoke('server:fetch-token-usage-events', 'today', 0, -5, 'k1')
     await invoke('server:fetch-token-usage-sessions', 'this_month', 2, 10, 'k1')
+    await invoke('server:fetch-token-usage', 'today', undefined, {
+      provider: 'custom/foundry',
+      credential: 'azure-entra:tenant/object',
+    })
 
     expect(requestedUrls).toContain(
       'http://127.0.0.1:4141/admin/token-usage?period=today&api_key_id=k%2F1',
+    )
+    expect(requestedUrls).toContain(
+      'http://127.0.0.1:4141/admin/token-usage?period=today&upstream_provider=custom%2Ffoundry&upstream_credential=azure-entra%3Atenant%2Fobject',
     )
     expect(requestedUrls).toContain(
       'http://127.0.0.1:4141/admin/token-usage/daily?period=last_7_days&api_key_id=k1',

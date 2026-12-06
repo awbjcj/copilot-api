@@ -36,7 +36,12 @@ import { state, type State } from "~/lib/state"
 import {
   withRequestCopilotState,
   resolveRequestCopilotState,
-} from "~/lib/providers/copilot-account-runtime"
+} from "~/services/copilot/account-runtime"
+import {
+  getCopilotQuotaCredential,
+  observeCopilotHttpQuota,
+} from "~/services/copilot/runtime"
+import { observeResponsesQuota } from "~/lib/providers/upstream-quota-cooldown"
 import {
   createWebSocketUrl,
   ResponsesWebSocketMessageTooLargeError,
@@ -165,9 +170,11 @@ export const createResponses = async (
             )
         : undefined,
       )
-      return runtime.accountId ?
-          validateWebSocketGrant(runtime, stream)
-        : stream
+      if (runtime.accountId) {
+        return validateWebSocketGrant(runtime, stream)
+      }
+      const credential = await getCopilotQuotaCredential(payload.model)
+      return credential ? observeResponsesQuota(stream, credential) : stream
     }
 
     return await createHttpResponses(
@@ -231,12 +238,22 @@ const createHttpResponses = async (
     personalAccount,
   )
   if (!response.ok) {
-    if (!personalAccount) consola.error("Failed to create responses", response)
+    if (!personalAccount) {
+      await observeCopilotHttpQuota(response, payload.model)
+      consola.error("Failed to create responses", response)
+    }
     throw new CopilotUpstreamError("Failed to create responses", response)
   }
 
   if (payload.stream) {
-    return createResponsesSafeStream(createResponsesHttpEventStream(response))
+    const source = createResponsesHttpEventStream(response)
+    const credential =
+      personalAccount ? undefined : (
+        await getCopilotQuotaCredential(payload.model)
+      )
+    return createResponsesSafeStream(
+      credential ? observeResponsesQuota(source, credential) : source,
+    )
   }
 
   return (await response.json()) as ResponsesResult
@@ -310,6 +327,7 @@ const streamOversizedCompactionOverHttp = async function* (
     return
   }
 
+  await observeCopilotHttpQuota(response, payload.model)
   const text = (await response.text()).trim()
   let error: { code?: unknown; message?: unknown } | undefined
   try {
@@ -350,6 +368,7 @@ export const prepareResponsesWebSocketRequest = (
   options: {
     baseUrl?: string
     runtime?: State
+    copilotToken?: string
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
@@ -369,21 +388,21 @@ export const prepareResponsesWebSocketRequest = (
 export const buildResponsesWebSocketPoolKey = (
   payload: ResponsesPayload,
   {
+    copilotToken,
     requestId,
     subagentMarker,
     runtime = state,
   }: {
     runtime?: State
+    copilotToken?: string
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
 ): string => {
+  const resolvedToken = copilotToken ?? runtime.copilotToken
   const tokenFingerprint =
-    runtime.copilotToken ?
-      createHash("sha256")
-        .update(runtime.copilotToken)
-        .digest("hex")
-        .slice(0, 16)
+    resolvedToken ?
+      createHash("sha256").update(resolvedToken).digest("hex").slice(0, 16)
     : "missing-token"
   const subagentKey =
     subagentMarker ?

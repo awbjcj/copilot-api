@@ -1,8 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { tokenUsageFilterArgs } from '../shared/token-usage-filters'
 import type {
   AppUpdateStatus,
+  CopilotDeviceCodeInfo,
   ServerLogRecord,
   ThemePreference,
+  TokenUsageUpstreamCredential,
   XaiAuthInfo,
 } from '../src/types/ipc'
 import type {
@@ -20,6 +23,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('auth:configure-provider', input),
   getModelsDevProviders: () =>
     ipcRenderer.invoke('auth:get-models-dev-providers'),
+  getCopilotAccounts: () => ipcRenderer.invoke('auth:get-copilot-accounts'),
+  switchCopilotAccount: (accountId: string) =>
+    ipcRenderer.invoke('auth:switch-copilot-account', accountId),
+  removeCopilotAccount: (accountId: string) =>
+    ipcRenderer.invoke('auth:remove-copilot-account', accountId),
+  startCopilotLogin: (input?: unknown) =>
+    ipcRenderer.invoke('auth:start-copilot-login', input),
+  cancelCopilotLogin: () => ipcRenderer.invoke('auth:cancel-copilot-login'),
+  onCopilotAuth: (callback: (info: CopilotDeviceCodeInfo) => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      info: CopilotDeviceCodeInfo,
+    ) => callback(info)
+    ipcRenderer.on('auth:copilot-code', handler)
+    return () => ipcRenderer.off('auth:copilot-code', handler)
+  },
+  onCopilotLoginSaving: (callback: () => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('auth:copilot-saving', handler)
+    return () => ipcRenderer.off('auth:copilot-saving', handler)
+  },
   getCodexAccounts: () => ipcRenderer.invoke('auth:get-codex-accounts'),
   switchCodexAccount: (accountId: string) =>
     ipcRenderer.invoke('auth:switch-codex-account', accountId),
@@ -96,7 +120,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('config:get-provider-model-options'),
   saveProviderManagementConfig: (input: unknown) =>
     ipcRenderer.invoke('config:save-provider-management', input),
-  saveModelMappings: (modelMappings: Record<string, string>) =>
+  deleteProviderManagementConfig: (name: string, revision?: string) =>
+    ipcRenderer.invoke('config:delete-provider-management', name, revision),
+  saveModelMappings: (modelMappings: Record<string, string | string[]>) =>
     ipcRenderer.invoke('config:save-model-mappings', modelMappings),
 
   openUrl: (url: string) => ipcRenderer.invoke('shell:open-url', url),
@@ -127,43 +153,53 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('media:get-video', id, requestId),
   cancelMediaRequest: (id: string) => ipcRenderer.invoke('media:cancel', id),
   saveMedia: (input: SaveMediaInput) => ipcRenderer.invoke('media:save', input),
-  fetchTokenUsage: (period: string, apiKeyId?: string) =>
+  fetchTokenUsage: (
+    period: string,
+    apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
+  ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage',
       period,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
-  fetchTokenUsageDaily: (period: string, apiKeyId?: string) =>
+  fetchTokenUsageDaily: (
+    period: string,
+    apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
+  ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-daily',
       period,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   fetchTokenUsageEvents: (
     period: string,
     page: number,
     pageSize: number,
     apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
   ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-events',
       period,
       page,
       pageSize,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   fetchTokenUsageSessions: (
     period: string,
     page: number,
     pageSize: number,
     apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
   ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-sessions',
       period,
       page,
       pageSize,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   getServerAuthInfo: () => ipcRenderer.invoke('server:get-auth-info'),
   getManagedApiKeys: () => ipcRenderer.invoke('auth:get-managed-api-keys'),

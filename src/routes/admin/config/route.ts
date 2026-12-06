@@ -9,20 +9,27 @@ import {
   writeAppConfigDocument,
   type AppConfigSaveResult,
 } from "~/lib/config/config-document"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { withConfigMutation } from "~/lib/config/config-mutation"
+import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
 import { PATHS } from "~/lib/storage/paths"
 
 export const configRoutes = new Hono()
 
 const modelMappingsRequestSchema = z.object({
-  modelMappings: z.record(z.string(), z.string()),
+  modelMappings: z.record(
+    z.string(),
+    z.union([z.string(), z.array(z.string()).min(1)]),
+  ),
+})
+const reloadRequestSchema = z.object({
+  copilotAccountId: z.string().trim().min(1).optional(),
 })
 
 async function runAndReloadDocument(
   operation: () => void,
 ): Promise<AppConfigSaveResult> {
-  operation()
+  await withConfigMutation(operation)
   let applied = false
   let refreshError: string | undefined
   try {
@@ -40,8 +47,29 @@ async function runAndReloadDocument(
 }
 
 configRoutes.post("/reload", async (c) => {
+  let copilotAccountId: string | undefined
+  if (
+    c.req.header("content-type")?.includes("application/json")
+    && (await c.req.text()).trim()
+  ) {
+    const result = reloadRequestSchema.safeParse(
+      await c.req.json().catch(() => null),
+    )
+    if (!result.success) {
+      return c.json(
+        {
+          error: {
+            message: "Invalid config reload request.",
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      )
+    }
+    copilotAccountId = result.data.copilotAccountId
+  }
   try {
-    await reloadServerConfig()
+    await reloadServerConfig(copilotAccountId)
     return c.json({ configPath: PATHS.CONFIG_PATH, reloaded: true })
   } catch (error) {
     return await forwardError(c, error)
@@ -71,8 +99,8 @@ configRoutes.post("/model-mappings", async (c) => {
       )
     }
 
-    const updatedModelMappings = setModelMappings(
-      parseResult.data.modelMappings,
+    const updatedModelMappings = await withConfigMutation(() =>
+      setModelMappings(parseResult.data.modelMappings),
     )
 
     return c.json({

@@ -12,6 +12,10 @@ import { HTTPError } from "~/lib/http/error"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import {
+  observeProviderResponsesQuota,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
 import {
   readResponsesStreamEvent,
@@ -21,10 +25,13 @@ import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
   createProviderTokenUsageRecorder,
   normalizeResponsesUsage,
+  recordTokenUsageEvent,
   type UsageTokens,
 } from "~/lib/token-usage"
+import { hasAnyToken } from "~/lib/token-usage/normalize"
 import { isResponsesStream } from "~/lib/utils"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { isOpencodeUserAgent } from "~/routes/models/opencode-models"
 import {
   applyDefaultReasoningSummary,
   applyResponsesApiContextManagement,
@@ -37,6 +44,7 @@ import { handleResponsesViaMessages } from "~/routes/responses/messages-handler"
 import { createResponsesStreamTerminalTracker } from "~/routes/responses/stream-failure"
 import { getCodexTaskTitleModel } from "~/routes/responses/task-title"
 import {
+  buildForwardedProviderResponseHeaders,
   forwardProviderResponseHeaders,
   normalizeProviderResponsesReasoningEffort,
 } from "~/routes/provider/utils"
@@ -54,6 +62,7 @@ import {
 import { getModels as getCodexModels } from "~/services/codex/get-models"
 import { createResponsesSafeStream } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
+import { getCodexSubscriptionPlanType } from "~/services/subscription-usage"
 import {
   createProviderProxyResponse,
   forwardProviderResponses,
@@ -81,6 +90,7 @@ export async function handleProviderResponsesForProvider(
     provider,
   )
   if (taskTitleModel) payload.model = taskTitleModel
+  setRequestUpstreamQuotaTarget(payload.model, payload.service_tier)
   const publicModel = taskTitleModel ?? options.publicModel ?? payload.model
 
   debugJson(logger, "Responses request payload:", {
@@ -178,18 +188,30 @@ export async function handleProviderResponsesForProvider(
       payload.stream && transport === "websocket" ?
         new AbortController()
       : undefined
+    const tier = payload.service_tier?.trim().toLowerCase()
+    const auth =
+      providerConfig.oauthAccountId ?
+        {
+          accountId: providerConfig.oauthAccountId,
+          accessToken: providerConfig.apiKey,
+        }
+      : undefined
+    const planType =
+      tier === "fast" || tier === "priority" ?
+        getCodexSubscriptionPlanType(auth)
+      : undefined
     const upstreamResponse = await forwardCodexResponses(
       payload,
       c.req.raw.headers,
       providerConfig.baseUrl,
       {
+        auth,
         clientSignal:
           streamAbort ?
             AbortSignal.any([c.req.raw.signal, streamAbort.signal])
           : c.req.raw.signal,
         onResponseHeaders: (headers) =>
           forwardProviderResponseHeaders(c, headers),
-        transport,
       },
     )
     const recordUsage = createProviderResponsesUsageRecorder(
@@ -197,6 +219,7 @@ export async function handleProviderResponsesForProvider(
       provider,
       modelConfig,
       providerConfig.pricingCurrency,
+      planType,
     )
 
     if (payload.stream && isResponsesStream(upstreamResponse)) {
@@ -210,7 +233,7 @@ export async function handleProviderResponsesForProvider(
     }
 
     const responseBody = upstreamResponse as ResponsesResult
-    recordUsage(normalizeResponsesUsage(responseBody.usage))
+    await recordUsage(normalizeResponsesUsage(responseBody.usage))
     return c.json(responseBody)
   }
 
@@ -247,7 +270,7 @@ export async function handleProviderResponsesForProvider(
   const responseBody = (await upstreamResponse
     .clone()
     .json()) as ResponsesResult
-  recordUsage(normalizeResponsesUsage(responseBody.usage))
+  await recordUsage(normalizeResponsesUsage(responseBody.usage))
 
   return createProviderProxyResponse(upstreamResponse)
 }
@@ -265,7 +288,8 @@ const shouldFallbackToMessages = (
     return true
   }
 
-  if (isCodexUserAgent(c.req.header("user-agent"))) {
+  const userAgent = c.req.header("user-agent")
+  if (isCodexUserAgent(userAgent) || isOpencodeUserAgent(userAgent)) {
     return !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
   }
 
@@ -277,19 +301,35 @@ const createProviderResponsesUsageRecorder = (
   provider: string,
   modelConfig: ModelConfig | undefined,
   pricingCurrency: string | undefined,
-): ((usage: UsageTokens) => void) => {
+  codexPlanType?: Promise<string | undefined>,
+): ((usage: UsageTokens) => void | Promise<void>) => {
   const sessionAffinity =
     requestContext.getStore()?.sessionAffinity?.trim() || null
 
-  return createProviderTokenUsageRecorder({
-    endpoint: "responses",
+  const options = {
+    endpoint: "responses" as const,
     model: payload.model,
     pricing: modelConfig?.pricing,
     pricingCurrency,
     providerName: provider,
     serviceTier: payload.service_tier,
     sessionId: sessionAffinity ?? "",
-  })
+  }
+  const recordUsage = createProviderTokenUsageRecorder(options)
+  if (!codexPlanType) return recordUsage
+
+  return async (usage) => {
+    if (!hasAnyToken(usage) || usage.cost != null) {
+      recordUsage(usage)
+      return
+    }
+    recordTokenUsageEvent({
+      ...usage,
+      ...options,
+      codexPlanType: await codexPlanType,
+      source: "provider",
+    })
+  }
 }
 
 const streamProviderResponses = async (
@@ -299,7 +339,7 @@ const streamProviderResponses = async (
     normalizeCodex: boolean
     provider: string
     publicModel: string
-    recordUsage: (usage: UsageTokens) => void
+    recordUsage: (usage: UsageTokens) => void | Promise<void>
     streamAbort?: AbortController
   },
 ): Promise<Response> => {
@@ -321,17 +361,22 @@ const streamProviderResponses = async (
   if (firstEvent?.type === "error") {
     const statusCode = firstEvent.status_code ?? 500
     await iterator.return?.()
-    if (firstEvent.headers) {
-      forwardProviderResponseHeaders(c, new Headers(firstEvent.headers))
-    }
-    return c.json(
-      {
+    const headers =
+      firstEvent.headers ?
+        buildForwardedProviderResponseHeaders(new Headers(firstEvent.headers))
+      : new Headers()
+    headers.set("content-type", "application/json; charset=UTF-8")
+    return new Response(
+      JSON.stringify({
         error: {
           message: firstEvent.message,
           ...firstEvent.error,
         },
+      }),
+      {
+        status: statusCode as ContentfulStatusCode,
+        headers,
       },
-      statusCode as ContentfulStatusCode,
     )
   }
 
@@ -390,7 +435,6 @@ const streamProviderResponses = async (
       }
     } finally {
       await iterator.return?.()
-      options.recordUsage(usage)
 
       const failure = terminalTracker.finalize(responseId)
       if (failure && (await writeSSEIfConnected(stream, failure.sse))) {
@@ -398,6 +442,7 @@ const streamProviderResponses = async (
           `Responses stream ended without a terminal event; sent response.failed (${failure.code}: ${failure.message})`,
         )
       }
+      await options.recordUsage(usage)
     }
   })
 }
@@ -433,4 +478,9 @@ const getResponsesStreamEventUsage = (
 }
 
 const getResponsesEvents = (response: Response): ResponsesStream =>
-  createResponsesSafeStream(createResponsesHttpEventStream(response))
+  createResponsesSafeStream(
+    observeProviderResponsesQuota(
+      createResponsesHttpEventStream(response),
+      response,
+    ),
+  )
