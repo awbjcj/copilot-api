@@ -1,4 +1,4 @@
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
 import {
   COMPACT_AUTO_CONTINUE,
@@ -9,9 +9,9 @@ import {
   compactSystemPromptStarts,
   compactTextOnlyGuard,
   type CompactType,
-} from "~/lib/http/compact"
+} from "@copilot-api/runtime/http/compact"
 import { isClaudeUserAgent } from "~/lib/catalog/claude-models"
-import { getReasoningEffortForModel } from "~/lib/config"
+import { getReasoningEffortForModel } from "@copilot-api/runtime/config"
 import { normalizeSdkModelId } from "~/lib/catalog/models"
 
 import type {
@@ -45,8 +45,7 @@ const CLAUDE_CODE_CCH_SEGMENT_PATTERN = /(^|;\s*)cch=[^;]+;/u
 
 type AnthropicAttachmentBlock = AnthropicImageBlock | AnthropicDocumentBlock
 type AnthropicMessageContentBlock =
-  | AnthropicUserContentBlock
-  | AnthropicAssistantContentBlock
+  AnthropicUserContentBlock | AnthropicAssistantContentBlock
 
 const createTextBlock = (text: string): AnthropicTextBlock => ({
   type: "text",
@@ -950,11 +949,7 @@ export const prepareMessagesApiPayload = (
     const reasoningEffort = selectedModel.capabilities.supports.reasoning_effort
     if (reasoningEffort && !reasoningEffort.includes(effort)) {
       effort = reasoningEffort.at(-1) as
-        | "low"
-        | "medium"
-        | "high"
-        | "xhigh"
-        | "max"
+        "low" | "medium" | "high" | "xhigh" | "max"
     }
     payload.output_config = {
       ...payload.output_config,

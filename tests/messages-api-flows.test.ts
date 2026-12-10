@@ -7,7 +7,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/types/anthropic"
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 import type {
   ChatCompletionChunk,
   ChatCompletionResponse,
@@ -23,11 +23,11 @@ import type {
   ResponsesTransport,
 } from "~/lib/types/responses"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import { createResponsesResult } from "./fixtures/responses"
 
@@ -1036,17 +1036,16 @@ test("messages Messages flow forwards an upstream error event without appending 
     error: { message: "overloaded", type: "overloaded_error" },
     type: "error",
   })
-  createMessages.mockImplementationOnce(
-    (): Promise<CreateMessagesReturn> =>
-      Promise.resolve(
-        createMessagesStream([
-          {
-            event: "error",
-            data: upstreamError,
-          },
-          // The stream ends here without message_stop.
-        ]) as unknown as CreateMessagesReturn,
-      ),
+  createMessages.mockImplementationOnce((): Promise<CreateMessagesReturn> =>
+    Promise.resolve(
+      createMessagesStream([
+        {
+          event: "error",
+          data: upstreamError,
+        },
+        // The stream ends here without message_stop.
+      ]) as unknown as CreateMessagesReturn,
+    ),
   )
 
   const payload: AnthropicMessagesPayload = {
@@ -1206,28 +1205,46 @@ test("messages Responses flow uses websocket transport by default for dual-endpo
   expect(capturedResponsesOptions?.transport).toBe("websocket")
 })
 
-test("messages Responses flow adds context management by default", async () => {
-  const payload: AnthropicMessagesPayload = {
-    max_tokens: 128,
-    messages: [{ role: "user", content: "hello" }],
-    model: "gpt-test",
-  }
+test.each([false, true])(
+  "messages Responses context management with safeguards review %s",
+  async (safeguardsReview) => {
+    const payload: AnthropicMessagesPayload = {
+      max_tokens: 128,
+      messages: [{ role: "user", content: "hello" }],
+      model: "gpt-test",
+    }
 
-  const response = await handleWithResponsesApi(createContext(), payload, {
-    logger,
-    requestId: "request-1",
-    selectedModel: createModel(["/responses"]),
-  })
+    const response = await requestContext.run(
+      {
+        traceId: "review-context",
+        startTime: Date.now(),
+        userAgent: "test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        safeguardsReview,
+      },
+      () =>
+        handleWithResponsesApi(createContext(), payload, {
+          logger,
+          requestId: "request-1",
+          selectedModel: createModel(["/responses"]),
+        }),
+    )
 
-  expect(response.status).toBe(200)
-  expect(createResponses).toHaveBeenCalledTimes(1)
-  expect(capturedResponsesPayload?.context_management).toEqual([
-    {
-      type: "compaction",
-      compact_threshold: 108800,
-    },
-  ])
-})
+    expect(response.status).toBe(200)
+    expect(createResponses).toHaveBeenCalledTimes(1)
+    expect(capturedResponsesPayload?.context_management).toEqual(
+      safeguardsReview ? undefined : (
+        [
+          {
+            type: "compaction",
+            compact_threshold: 108800,
+          },
+        ]
+      ),
+    )
+  },
+)
 
 test("messages Responses flow disables context management for gpt-5.6 models", async () => {
   const payload: AnthropicMessagesPayload = {

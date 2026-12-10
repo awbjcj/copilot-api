@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { GoogleContent } from "~/lib/types/google"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { encodeMessagesCompaction } from "~/routes/responses/messages-translation"
@@ -230,26 +230,21 @@ await mock.module("undici", () => ({
   WebSocket: MockWebSocket,
 }))
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { googleRoutes } = await import("~/routes/google/route")
 const { googleHandlerDependencies } = await import("~/routes/google/handler")
-const { providerMessagesHandlerDependencies } = await import(
-  "~/routes/provider/messages/handler"
-)
-const { codexResponsesDependencies, forwardCodexResponses } = await import(
-  "~/services/codex/create-responses"
-)
-const { providerResponsesRoutes } = await import(
-  "~/routes/provider/responses/route"
-)
+const { providerMessagesHandlerDependencies } =
+  await import("~/routes/provider/messages/handler")
+const { codexResponsesDependencies, forwardCodexResponses } =
+  await import("~/services/codex/create-responses")
+const { providerResponsesRoutes } =
+  await import("~/routes/provider/responses/route")
 const { responsesRoutes } = await import("~/routes/responses/route")
-const { responsesHandlerDependencies } = await import(
-  "~/routes/responses/handler"
-)
-const { providerResponsesHandlerDependencies } = await import(
-  "~/routes/provider/responses/handler"
-)
+const { responsesHandlerDependencies } =
+  await import("~/routes/responses/handler")
+const { providerResponsesHandlerDependencies } =
+  await import("~/routes/provider/responses/handler")
 
 const originalState = {
   codexAccessToken: state.codexAccessToken,
@@ -301,9 +296,8 @@ const mockFetchJsonResponse = (body: unknown): void => {
   )
 }
 
-const { UpstreamCooldownTracker } = await import(
-  "~/lib/providers/upstream-cooldown"
-)
+const { UpstreamCooldownTracker } =
+  await import("@copilot-api/runtime/providers/upstream-cooldown")
 
 beforeEach(() => {
   globalThis.WebSocket = MockWebSocket as unknown as typeof globalThis.WebSocket
@@ -313,8 +307,8 @@ beforeEach(() => {
   MockWebSocket.responseError = null
   MockWebSocket.responseMetadataHeaders = null
   MockWebSocket.responseFrames = null
-  // Other test files mock ~/lib/config with websockets disabled, and Bun keeps
-  // module mocks for the whole run, so pin the configured transport here.
+  // Other test files mock @copilot-api/runtime/config with websockets disabled,
+  // and Bun keeps module mocks for the whole run, so pin the configured transport here.
   codexResponsesDependencies.isResponsesApiWebSocketEnabled = () => true
   state.codexAccessToken = "codex-token"
   state.codexAccountId = "codex-account"
@@ -761,7 +755,7 @@ test("Antigravity Gemini turns reuse Codex websockets by cascade ID", async () =
 })
 
 test("Gemini SSE falls back when the primary Codex websocket returns an early 429", async () => {
-  const { getConfig } = await import("~/lib/config")
+  const { getConfig } = await import("@copilot-api/runtime/config")
   const config = getConfig()
   const originalModelMappings = config.modelMappings
   const originalGoogleResolver = googleHandlerDependencies.resolveProviderConfig
@@ -1436,12 +1430,10 @@ test("Codex WebSocket open error returns 500 on provider Responses route and fai
 })
 
 test("Codex HTTP stream defers response headers until first non-error chunk and does not leak headers on failover", async () => {
-  const { UPSTREAM_MODEL_HEADER, UPSTREAM_PROVIDER_HEADER } = await import(
-    "~/services/upstream-failover"
-  )
-  const { upstreamCooldownTracker } = await import(
-    "~/lib/providers/upstream-cooldown"
-  )
+  const { UPSTREAM_MODEL_HEADER, UPSTREAM_PROVIDER_HEADER } =
+    await import("~/services/upstream-failover")
+  const { upstreamCooldownTracker } =
+    await import("@copilot-api/runtime/providers/upstream-cooldown")
   const { handleResponses } = await import("~/routes/responses/handler")
 
   const originalResponsesResolver =
@@ -1880,9 +1872,8 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
         })(),
       )
 
-    const { upstreamCooldownTracker: globalTracker } = await import(
-      "~/lib/providers/upstream-cooldown"
-    )
+    const { upstreamCooldownTracker: globalTracker } =
+      await import("@copilot-api/runtime/providers/upstream-cooldown")
     globalTracker.clear()
     const respApp = new Hono()
     respApp.use(traceIdMiddleware)
@@ -1939,9 +1930,8 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
   } = await import("~/services/upstream-failover")
   const { handleCompletionPayload } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
-  const { upstreamCooldownTracker: globalTracker } = await import(
-    "~/lib/providers/upstream-cooldown"
-  )
+  const { upstreamCooldownTracker: globalTracker } =
+    await import("@copilot-api/runtime/providers/upstream-cooldown")
 
   const originalMessagesResolver =
     providerMessagesHandlerDependencies.resolveProviderConfig
@@ -2276,9 +2266,8 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
 test("plain HTTP streams and single-target streams flush HTTP 200 headers and ping heartbeats immediately without waiting for content events", async () => {
   const { handleCompletionPayload } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
-  const { executeWithModelTargetFailover } = await import(
-    "~/services/upstream-failover"
-  )
+  const { executeWithModelTargetFailover } =
+    await import("~/services/upstream-failover")
 
   const originalMessagesResolver =
     providerMessagesHandlerDependencies.resolveProviderConfig

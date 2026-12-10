@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
-import { state } from "~/lib/state"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { state } from "@copilot-api/runtime/state"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { encodeMessagesCompaction } from "~/routes/responses/messages-translation"
 import { COMPACTION_REPLAY_PROMPT } from "~/routes/responses/messages-translation/constants"
 import { codexResponsesDependencies } from "~/services/codex/create-responses"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import { createResponsesResult } from "./fixtures/responses"
 
@@ -17,21 +17,16 @@ let providerConfig: ResolvedProviderConfig | null = null
 
 const { closeUsageStore } = await import("~/lib/token-usage")
 const { responsesRoutes } = await import("~/routes/responses/route")
-const { providerResponsesRoutes } = await import(
-  "~/routes/provider/responses/route"
-)
-const { providerMessagesHandlerDependencies } = await import(
-  "~/routes/provider/messages/handler"
-)
-const { providerResponsesHandlerDependencies } = await import(
-  "~/routes/provider/responses/handler"
-)
-const { responsesHandlerDependencies } = await import(
-  "~/routes/responses/handler"
-)
-const { responsesMessagesDependencies } = await import(
-  "~/routes/responses/messages-handler"
-)
+const { providerResponsesRoutes } =
+  await import("~/routes/provider/responses/route")
+const { providerMessagesHandlerDependencies } =
+  await import("~/routes/provider/messages/handler")
+const { providerResponsesHandlerDependencies } =
+  await import("~/routes/provider/responses/handler")
+const { responsesHandlerDependencies } =
+  await import("~/routes/responses/handler")
+const { responsesMessagesDependencies } =
+  await import("~/routes/responses/messages-handler")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
 const { taskTitleDependencies } = await import("~/routes/responses/task-title")
 

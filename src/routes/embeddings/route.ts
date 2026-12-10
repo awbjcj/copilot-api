@@ -1,7 +1,7 @@
 import { Hono } from "hono"
 
 import { findEndpointModel } from "~/lib/catalog/models"
-import { requestContext } from "~/lib/http/request-context-store"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 import {
   assertPersonalCopilotModelAvailable,
   resolveRequestCopilotModels,

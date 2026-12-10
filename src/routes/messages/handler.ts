@@ -1,21 +1,24 @@
 import type { Context } from "hono"
 
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { setPluginRequestModel } from "~/lib/http/request-events"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import {
   getClaudeAutoModel,
   getSmallModel,
   isMessagesApiEnabled,
   resolveMappedModelTargets,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
   fromClaudeDiscoveryModelId,
   isClaudePrintUserAgent,
 } from "~/lib/catalog/claude-models"
 import { findEndpointModel } from "~/lib/catalog/models"
+import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import {
   assertPersonalCopilotModelAvailable,
@@ -24,7 +27,7 @@ import {
 } from "~/services/copilot/account-runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
-import type { SubagentMarker } from "~/lib/http/subagent"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
 import {
   generateRequestIdFromPayload,
@@ -103,6 +106,7 @@ export async function handleCompletionPayload(
   dispatchOptions: CompletionPayloadOptions = {},
 ): Promise<Response> {
   const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
+  c.set("nativeMessagesSafeguards", false)
   const requestedModel = anthropicPayload.model
   const requestedTargets =
     personal || dispatchOptions.skipModelMapping ?
@@ -134,8 +138,8 @@ export async function handleCompletionPayload(
   const claudeAutoModel = personal ? undefined : getClaudeAutoModel(true)
   const shouldUseClaudeAutoModel = Boolean(
     !dispatchOptions.skipClaudeAutoModel
-      && claudeAutoModel
-      && isClaudeAutoModelRequest(anthropicPayload),
+    && claudeAutoModel
+    && isClaudeAutoModelRequest(anthropicPayload),
   )
   const isClaudeAutoModel = Boolean(
     dispatchOptions.isClaudeAutoModel || shouldUseClaudeAutoModel,
@@ -190,14 +194,29 @@ export async function handleCompletionPayload(
   }
 
   setRequestUpstreamQuotaTarget(anthropicPayload.model)
+  const safeguardsReview = requestContext.getStore()?.safeguardsReview
+  // A configured reviewer alias must resolve through its own provider.
   const providerModelAlias =
-    personal ? undefined : (
-      await resolveConfiguredProviderModelAlias(
+    safeguardsReview ? parseProviderModelAlias(anthropicPayload.model)
+    : personal ? undefined
+    : await resolveConfiguredProviderModelAlias(
         anthropicPayload.model,
         providerMessagesHandlerDependencies.resolveProviderConfig,
       )
-    )
-  if (providerModelAlias) {
+  if (
+    personal
+    && providerModelAlias
+    && providerModelAlias.provider !== GITHUB_COPILOT_PROVIDER
+  ) {
+    throw new Error("Invalid safeguards reviewer model")
+  }
+  if (
+    safeguardsReview
+    && providerModelAlias?.provider === GITHUB_COPILOT_PROVIDER
+  ) {
+    anthropicPayload.model = providerModelAlias.model
+    setRequestUpstreamQuotaTarget(anthropicPayload.model)
+  } else if (providerModelAlias) {
     anthropicPayload.model = providerModelAlias.model
     const response = await handleProviderMessagesForProvider(c, {
       payload: anthropicPayload,
@@ -213,9 +232,15 @@ export async function handleCompletionPayload(
       providerModelAlias.provider,
       anthropicPayload.model,
     )
+  } else if (safeguardsReview && anthropicPayload.model.includes("/")) {
+    throw new Error("Invalid safeguards reviewer model")
   }
 
-  debugJson(logger, "Anthropic request payload:", anthropicPayload)
+  debugJson(
+    logger,
+    "Anthropic request payload:",
+    withoutMessagesSafeguards(anthropicPayload),
+  )
 
   const runtime = await resolveRequestCopilotState()
   normalizeSystemMessages(anthropicPayload)

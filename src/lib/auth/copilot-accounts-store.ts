@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { encryptCopilotCredential } from "./credential-crypto"
 import type { CopilotOAuthApp } from "./copilot-account-config"
 import { registerProcessCleanup } from "../process-cleanup"
-import { getSqliteDbPath } from "../storage/paths"
+import { getSqliteDbPath } from "@copilot-api/runtime/storage/paths"
 import { SqliteDbStore, type SqliteDatabase } from "../storage/sqlite"
 
 export const PERSONAL_COPILOT_KEY_PREFIX = "cpa_u_"

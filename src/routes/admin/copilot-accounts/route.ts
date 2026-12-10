@@ -15,7 +15,7 @@ import {
   startPersonalCopilotDeviceAuth,
 } from "~/services/auth/copilot-device-auth"
 import { forwardError } from "~/lib/http/error"
-import { HTTPError } from "~/lib/http/http-error"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   getPersonalCopilotUsage,
   invalidateCopilotAccountRuntime,

@@ -9,7 +9,7 @@ import {
 } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -18,10 +18,10 @@ import type { ResponsesResult } from "~/lib/types/responses"
 
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 
-const actualConfigModule = await import("~/lib/config")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualModelsModule = await import("~/lib/catalog/models")
-const actualStateModule = await import("~/lib/state")
-const actualTokenModule = await import("~/lib/auth/token")
+const actualStateModule = await import("@copilot-api/runtime/state")
+const actualTokenModule = await import("@copilot-api/runtime/auth/token")
 const actualTokenUsageModule = await import("~/lib/token-usage")
 
 let providerConfigs: Record<string, ResolvedProviderConfig> = {}
@@ -35,7 +35,7 @@ const findEndpointModel = mock((model: string) => ({
   supported_endpoints: ["/v1/messages"],
 }))
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: (name: string) => providerConfigs[name] ?? null,
   isResponsesApiWebSearchEnabled: () => true,
@@ -43,7 +43,7 @@ await mock.module("~/lib/config", () => ({
   resolveMappedModelTargets: (model: string) => [model],
 }))
 
-await mock.module("~/lib/state", () => ({
+await mock.module("@copilot-api/runtime/state", () => ({
   ...actualStateModule,
   state: {
     ...actualStateModule.state,
@@ -52,19 +52,17 @@ await mock.module("~/lib/state", () => ({
   },
 }))
 
-await mock.module("~/lib/auth/token", () => ({
+await mock.module("@copilot-api/runtime/auth/token", () => ({
   ...actualTokenModule,
   setupCodexToken: async () => {},
 }))
 
-const { providerMessageRoutes } = await import(
-  "~/routes/provider/messages/route"
-)
+const { providerMessageRoutes } =
+  await import("~/routes/provider/messages/route")
 const { messageRoutes } = await import("~/routes/messages/route")
-const { webSearchFlowDependencies } = await import(
-  "~/routes/messages/web-search/fulfill"
-)
-const { state } = await import("~/lib/state")
+const { webSearchFlowDependencies } =
+  await import("~/routes/messages/web-search/fulfill")
+const { state } = await import("@copilot-api/runtime/state")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
 
 const originalCodexAccessToken = state.codexAccessToken
@@ -401,6 +399,35 @@ afterEach(() => {
 })
 
 describe("provider messages web_search", () => {
+  test("omits unknown safeguards from top-level web search requests", async () => {
+    messageApiWebSearchModel = "gpt-search"
+    const upstream = spyOn(
+      webSearchFlowDependencies,
+      "createResponses",
+    ).mockResolvedValue(makeResponsesResult())
+    try {
+      const response = await createApp().request("/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+        body: JSON.stringify({
+          max_tokens: 128,
+          messages: [{ role: "user", content: "What is the Node.js LTS?" }],
+          model: "claude-sonnet-4.5",
+          tools: [webSearchTool],
+          safeguards: [{ type: "future_safeguard" }],
+        }),
+      })
+      expect(response.status).toBe(200)
+      expect(upstream).toHaveBeenCalledTimes(1)
+      expect(upstream.mock.calls[0]?.[0]).not.toHaveProperty("safeguards")
+    } finally {
+      upstream.mockRestore()
+    }
+  })
+
   test("adds context management when provider Messages uses Responses API", async () => {
     const app = createApp()
     const response = await app.request("/search/v1/messages", {

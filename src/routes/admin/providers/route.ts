@@ -1,20 +1,24 @@
 import { Hono, type Context } from "hono"
 
-import { readSelectedGitHubToken } from "~/lib/auth/copilot-accounts"
-import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
-import { loadProviderModelOptions } from "~/lib/catalog/provider-model-options"
-import { ConfigEditorError } from "~/lib/config/config-editor-errors"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import { readGitHubTokenFromEnv } from "@copilot-api/runtime/auth/credential-store"
+import { loadProviderModelOptions } from "@copilot-api/runtime/catalog/provider-model-options"
+import {
+  loadModelsDevPricingTemplates,
+  loadProviderPricingSnapshot,
+} from "@copilot-api/runtime/catalog/provider-pricing"
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   deleteProviderManagementConfig,
   getProviderManagementConfig,
   saveProviderManagementConfig,
   type ProviderManagementConfig,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 import { forwardError } from "~/lib/http/error"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
-import { state } from "~/lib/state"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state } from "@copilot-api/runtime/state"
 
 function isCopilotManagedExternally(): boolean {
   return state.githubTokenSource === "cli" || Boolean(readGitHubTokenFromEnv())
@@ -23,8 +27,8 @@ function isCopilotManagedExternally(): boolean {
 async function hasAvailableGitHubCopilot(): Promise<boolean> {
   return Boolean(
     state.githubToken
-      ?? readGitHubTokenFromEnv()
-      ?? (await readSelectedGitHubToken()),
+    ?? readGitHubTokenFromEnv()
+    ?? (await readSelectedGitHubToken()),
   )
 }
 
@@ -108,8 +112,8 @@ providersAdminRoutes.delete("/:name", async (c) => {
     await deleteProviderManagementConfig(name, async () => ({
       hasGitHubCopilot: Boolean(
         (state.githubTokenSource === "cli" ? state.githubToken : undefined)
-          ?? readGitHubTokenFromEnv()
-          ?? (await readSelectedGitHubToken()),
+        ?? readGitHubTokenFromEnv()
+        ?? (await readSelectedGitHubToken()),
       ),
       copilotRemovable: !isCopilotManagedExternally(),
       revision: c.req.query("revision"),
@@ -125,6 +129,22 @@ providersAdminRoutes.delete("/:name", async (c) => {
 providersAdminRoutes.get("/model-options", async (c) => {
   try {
     return c.json(await loadProviderModelOptions())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+providersAdminRoutes.get("/pricing", async (c) => {
+  try {
+    return c.json(await loadProviderPricingSnapshot(c.req.query("provider")))
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+providersAdminRoutes.get("/pricing/templates", async (c) => {
+  try {
+    return c.json(await loadModelsDevPricingTemplates(c.req.query("provider")))
   } catch (error) {
     return forwardError(c, error)
   }

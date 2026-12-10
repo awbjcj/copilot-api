@@ -1,18 +1,19 @@
 import { Hono } from "hono"
 import { z } from "zod"
 
-import { getModelMappings, setModelMappings } from "~/lib/config"
+import type { ModelMappingsConfig } from "@copilot-api/core/types/admin"
+import { getModelMappings, setModelMappings } from "@copilot-api/runtime/config"
 import {
   configEditorReply,
   readAppConfigDocument,
   validateAppConfigAtRevision,
   writeAppConfigDocument,
   type AppConfigSaveResult,
-} from "~/lib/config/config-document"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/config/config-document"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
-import { PATHS } from "~/lib/storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 
 export const configRoutes = new Hono()
 
@@ -77,10 +78,11 @@ configRoutes.post("/reload", async (c) => {
 })
 
 configRoutes.get("/model-mappings", (c) => {
-  return c.json({
+  const payload: ModelMappingsConfig = {
     configPath: PATHS.CONFIG_PATH,
     modelMappings: getModelMappings(),
-  })
+  }
+  return c.json(payload)
 })
 
 configRoutes.post("/model-mappings", async (c) => {
@@ -103,10 +105,11 @@ configRoutes.post("/model-mappings", async (c) => {
       setModelMappings(parseResult.data.modelMappings),
     )
 
-    return c.json({
+    const payload: ModelMappingsConfig = {
       configPath: PATHS.CONFIG_PATH,
       modelMappings: updatedModelMappings,
-    })
+    }
+    return c.json(payload)
   } catch (error) {
     return await forwardError(c, error)
   }

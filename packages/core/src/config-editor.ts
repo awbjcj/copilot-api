@@ -169,6 +169,7 @@ export const appConfigSchema = z.looseObject({
   modelReasoningEfforts: z.record(z.string(), reasoningEffort).optional(),
   useMessagesApi: z.boolean().optional(),
   useResponsesApiWebSocket: z.boolean().optional(),
+  useCopilotChatImageUploads: z.boolean().optional(),
   codexMultiAgentV1: z.boolean().optional(),
   noEncryptedOutputModels: z.array(nonEmptyString).optional(),
   upstreamTransport: z
@@ -187,6 +188,7 @@ export const appConfigSchema = z.looseObject({
   alphaSearchModel: z.string().optional(),
   messageApiWebSearchModel: z.string().optional(),
   claudeAutoModel: z.string().optional(),
+  claudeSafeguardsModel: z.string().optional(),
   claudeTokenMultiplier: z.number().positive().optional(),
   tokenUsageRetentionDays: positiveInteger.optional(),
 })

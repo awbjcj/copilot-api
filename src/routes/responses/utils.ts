@@ -11,7 +11,10 @@ import type {
   ResponsesTransport,
 } from "~/lib/types/responses"
 
-import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
+import {
+  COMPACT_REQUEST,
+  type CompactType,
+} from "@copilot-api/runtime/http/compact"
 import {
   getModelResponsesApiCompactThreshold as getConfiguredModelResponsesApiCompactThreshold,
   isContextManagementEnabledForMessages as isConfiguredContextManagementEnabledForMessages,
@@ -19,11 +22,12 @@ import {
   isGpt56OrAbove,
   isResponsesApiWebSocketEnabled as isConfiguredResponsesApiWebSocketEnabled,
   supportsAllTurnsReasoningContext,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   resolveSupportedReasoningEffort,
   type ResponsesReasoningEffort,
 } from "~/lib/catalog/reasoning-effort"
+import { requestContext } from "~/lib/http/request-context"
 
 import {
   decodeMessagesCompaction,
@@ -387,8 +391,7 @@ const isResponseInputMessage = (
 const isResponseFunctionCallOutputItem = (
   item: ResponseInputItem,
 ): item is
-  | ResponseCustomToolCallOutputItem
-  | ResponseFunctionCallOutputItem => {
+  ResponseCustomToolCallOutputItem | ResponseFunctionCallOutputItem => {
   return (
     typeof item === "object"
     && item !== null
@@ -492,7 +495,10 @@ export const applyResponsesApiContextManagement = (
     source: ResponsesApiContextManagementSource
   },
 ): boolean => {
-  if (!payload.model.startsWith("gpt")) {
+  if (
+    requestContext.getStore()?.safeguardsReview
+    || !payload.model.startsWith("gpt")
+  ) {
     return false
   }
 

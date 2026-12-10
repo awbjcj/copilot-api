@@ -14,7 +14,7 @@ import {
   resolveProviderConfigForModel,
   type ModelConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   executeWithModelTargetFailover,
   UPSTREAM_MODEL_HEADER,
@@ -31,13 +31,13 @@ import {
   writeRawSSEIfConnected,
   writeSSEIfConnected,
 } from "~/lib/http/sse"
-import { resolveSubagentMarker } from "~/lib/http/subagent"
+import { resolveSubagentMarker } from "@copilot-api/runtime/http/subagent"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
   resolveConfiguredProviderModelAlias,
   resolveProviderConfig,
 } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   createProviderTokenUsageRecorder,
   normalizeAnthropicUsage,
@@ -699,8 +699,7 @@ async function* readNativeGoogleStream(
   }
 
   const body = (await response.json()) as
-    | GoogleGenerateContentResponse
-    | Array<GoogleGenerateContentResponse>
+    GoogleGenerateContentResponse | Array<GoogleGenerateContentResponse>
   yield* Array.isArray(body) ? body : [body]
 }
 
@@ -740,8 +739,10 @@ async function handleNativeGoogleProviderPassthrough(
   }
 
   const recordUsage = createProviderTokenUsageRecorder({
+    baseUrl: providerConfig.baseUrl,
     endpoint: "generate_content",
     model,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     pricing: modelConfig?.pricing,
     pricingCurrency: providerConfig.pricingCurrency,
     providerName: providerConfig.name,

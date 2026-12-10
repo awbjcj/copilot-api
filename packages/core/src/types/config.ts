@@ -4,27 +4,13 @@ import type { TokenUsagePricingConfig } from "./pricing"
 export type ModelReasoningField = "reasoning" | "reasoning_content"
 
 export type CodexReasoningEffort =
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max"
-  | "ultra"
+  "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 
 export type ProviderAuthType =
-  | "authorization"
-  | "azure-entra"
-  | "oauth2"
-  | "x-api-key"
-  | "x-goog-api-key"
+  "authorization" | "azure-entra" | "oauth2" | "x-api-key" | "x-goog-api-key"
 
 export type ProviderType =
-  | "anthropic"
-  | "openai-compatible"
-  | "openai-responses"
-  | "google"
+  "anthropic" | "openai-compatible" | "openai-responses" | "google"
 
 export type ToolContentSupportType = "array" | "image" | "pdf"
 
@@ -71,12 +57,9 @@ export interface ModelConfig {
 export type ModelMappingTarget = string | Array<string>
 export type UpstreamRoutingStrategy = "failover" | "session-balanced"
 export type ProviderApiKeyStrategy =
-  | UpstreamRoutingStrategy
-  | "client-key-balanced"
+  UpstreamRoutingStrategy | "client-key-balanced"
 export type ProviderAccountStrategy =
-  | "default"
-  | "session-balanced"
-  | "client-key-balanced"
+  "default" | "session-balanced" | "client-key-balanced"
 
 export interface ProviderConfig {
   type?: string
@@ -150,6 +133,7 @@ export interface AppConfig {
   >
   useMessagesApi?: boolean
   useResponsesApiWebSocket?: boolean
+  useCopilotChatImageUploads?: boolean
   codexMultiAgentV1?: boolean
   // Copilot model IDs that must not request output.encrypted_content.
   noEncryptedOutputModels?: Array<string>
@@ -176,6 +160,9 @@ export interface AppConfig {
   // GitHub and Copilot tokens are loaded. An explicit empty value disables
   // the override.
   claudeAutoModel?: string
+  // GitHub Copilot model ID or provider/model for gateway-side Messages safeguards.
+  // An unset or empty value disables gateway review.
+  claudeSafeguardsModel?: string
   claudeTokenMultiplier?: number
   // Days of token_usage_events to keep. Unset means keep every row.
   tokenUsageRetentionDays?: number

@@ -6,7 +6,7 @@ import {
   getPersonalCopilotUsage,
   getRequestPersonalCopilotAccount,
 } from "~/services/copilot/account-runtime"
-import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
+import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import { getSubscriptionUsage } from "~/services/subscription-usage"
 
 export const usageRoute = new Hono()

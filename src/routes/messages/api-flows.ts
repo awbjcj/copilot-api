@@ -3,18 +3,22 @@ import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
 
-import type { CompactType } from "~/lib/http/compact"
-import type { SubagentMarker } from "~/lib/http/subagent"
-import type { Model } from "~/lib/types/models"
+import type { CompactType } from "@copilot-api/runtime/http/compact"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { getRawProviderConfig } from "~/lib/config"
+import { getRawProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
+import {
+  streamGeneratedMessages,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 import {
   recordAnthropicFirstToken,
   recordChatCompletionFirstToken,
   recordResponsesFirstToken,
 } from "~/lib/http/first-token"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { debugJson, debugJsonTail, debugLazy } from "~/lib/logger"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import { resolveResponsesToolSearchName } from "~/lib/cli/tool-search"
@@ -227,7 +231,7 @@ export const handleWithChatCompletions = async (
       "Omitting trailing finish-chunk thinking signature for Claude print-mode stream",
     )
   }
-  return streamSSE(c, async (stream) => {
+  return streamGeneratedMessages(c, async (stream) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
       messageStartSent: false,
@@ -369,7 +373,7 @@ export const handleWithResponsesApi = async (
         }),
       )
     }
-    return streamSSE(c, async (stream) => {
+    return streamGeneratedMessages(c, async (stream) => {
       const streamState = createResponsesStreamState({
         toolSearchName: resolveResponsesToolSearchName({
           model: anthropicPayload.model,
@@ -501,7 +505,11 @@ export const handleWithMessagesApi = async (
     model: anthropicPayload.model,
   })
 
-  debugJson(logger, "Translated Messages payload:", anthropicPayload)
+  debugJson(
+    logger,
+    "Translated Messages payload:",
+    withoutMessagesSafeguards(anthropicPayload),
+  )
 
   const response = await messagesApiFlowDependencies.createMessages(
     anthropicPayload,

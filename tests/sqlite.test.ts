@@ -15,7 +15,7 @@ import {
   getSqliteDbPath,
   PATHS,
   reconfigurePaths,
-} from "~/lib/storage/paths"
+} from "@copilot-api/runtime/storage/paths"
 import { initializeTokenUsageDb } from "~/lib/token-usage/db"
 
 describe("sqlite runtime support", () => {

@@ -1,8 +1,11 @@
 import consola from "consola"
 import { events } from "fetch-event-stream"
 
-import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
-import type { SubagentMarker } from "~/lib/http/subagent"
+import {
+  COMPACT_REQUEST,
+  type CompactType,
+} from "@copilot-api/runtime/http/compact"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type {
   ChatCompletionResponse,
   ChatCompletionsPayload,
@@ -13,11 +16,18 @@ import {
   copilotHeaders,
   prepareForCompact,
   prepareInteractionHeaders,
-} from "~/lib/providers/api-config"
-import { getUpstreamTransportConfig } from "~/lib/config"
-import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
-import { CopilotUpstreamError } from "~/lib/http/http-error"
+} from "@copilot-api/runtime/providers/api-config"
+import {
+  getConfig,
+  getUpstreamTransportConfig,
+} from "@copilot-api/runtime/config"
+import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
+import { CopilotUpstreamError } from "@copilot-api/runtime/http/http-error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import {
+  discardRejectedCopilotChatAttachments,
+  prepareCopilotChatAttachments,
+} from "~/services/copilot/chat-attachments"
 import { withRequestCopilotState } from "~/services/copilot/account-runtime"
 import { observeCopilotHttpQuota } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
@@ -37,25 +47,48 @@ export const createChatCompletions = async (
     applyResponsesBodyLimit?: boolean
   },
 ) => {
-  return await withRequestCopilotState(async (runtime) => {
+  return await withRequestCopilotState(async (current) => {
+    // Keep uploads and the completion request on the same account.
+    const runtime = { ...current }
     if (!runtime.copilotToken) throw new Error("Copilot token not found")
-
-    const body = JSON.stringify(payload)
-    if (options.applyResponsesBodyLimit) {
-      // Leave room for the client's compaction request without changing its history.
-      const limitMiB = options.compactType === COMPACT_REQUEST ? 5 : 4
-      if (Buffer.byteLength(body) > limitMiB * MIB) {
-        throw new CopilotChatCompletionsContextLengthError(
-          `The GitHub Copilot Chat Completions request exceeds ${limitMiB} MiB. Compact the conversation or start a new one with fewer images.`,
-        )
-      }
-    }
 
     const enableVision = payload.messages.some(
       (x) =>
         typeof x.content !== "string"
         && x.content?.some((x) => x.type === "image_url"),
     )
+    const baseUrl = copilotBaseUrl(runtime)
+    const transportConfig = getUpstreamTransportConfig()
+    const limitMiB =
+      (
+        options.applyResponsesBodyLimit
+        && options.compactType !== COMPACT_REQUEST
+      ) ?
+        4
+      : 5
+    const bodyLimitBytes = limitMiB * MIB
+    let originalBody: string | undefined
+    const getOriginalBody = () => (originalBody ??= JSON.stringify(payload))
+    const prepareAttachments = () =>
+      prepareCopilotChatAttachments(payload, {
+        baseUrl,
+        runtime,
+        timeoutMs: transportConfig.headersTimeoutMs,
+        clientSignal: options.clientSignal,
+      })
+    const prepared =
+      enableVision && getConfig().useCopilotChatImageUploads === true ?
+        await prepareAttachments()
+      : undefined
+    const body = prepared?.body ?? getOriginalBody()
+    if (
+      options.applyResponsesBodyLimit
+      && Buffer.byteLength(body) > bodyLimitBytes
+    ) {
+      throw new CopilotChatCompletionsContextLengthError(
+        `The GitHub Copilot Chat Completions request exceeds ${limitMiB} MiB. Compact the conversation or start a new one with fewer images.`,
+      )
+    }
 
     // Agent/user check for x-initiator header
     // Determine if any message is from an agent ("assistant" or "tool")
@@ -85,22 +118,34 @@ export const createChatCompletions = async (
 
     consola.log(`<-- model: ${payload.model}`)
 
-    const transportConfig = getUpstreamTransportConfig()
     setPluginRequestActualModel(payload.model)
-    const response = await fetchUpstreamWithLifecycle(
-      `${copilotBaseUrl(runtime)}/chat/completions`,
-      {
-        method: "POST",
-        headers,
-        redirect: runtime.accountId ? "error" : undefined,
-        body,
-      },
-      {
-        clientSignal: options.clientSignal,
-        headersTimeoutMs: transportConfig.headersTimeoutMs,
-        streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-      },
-    )
+    const send = (requestBody: string) =>
+      fetchUpstreamWithLifecycle(
+        `${baseUrl}/chat/completions`,
+        {
+          method: "POST",
+          headers,
+          redirect: runtime.accountId ? "error" : undefined,
+          body: requestBody,
+        },
+        {
+          clientSignal: options.clientSignal,
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
+    let response = await send(body)
+    if (await discardRejectedCopilotChatAttachments(response, prepared)) {
+      const retryBody = (await prepareAttachments())?.body ?? getOriginalBody()
+      if (
+        retryBody !== body
+        && (!options.applyResponsesBodyLimit
+          || Buffer.byteLength(retryBody) <= bodyLimitBytes)
+      ) {
+        await response.body?.cancel().catch(() => {})
+        response = await send(retryBody)
+      }
+    }
 
     logCopilotRateLimits(response.headers)
 

@@ -1,6 +1,9 @@
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { copilotHeaders, copilotBaseUrl } from "~/lib/providers/api-config"
-import { CopilotUpstreamError } from "~/lib/http/http-error"
+import {
+  copilotHeaders,
+  copilotBaseUrl,
+} from "@copilot-api/runtime/providers/api-config"
+import { CopilotUpstreamError } from "@copilot-api/runtime/http/http-error"
 import { withRequestCopilotState } from "~/services/copilot/account-runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { observeCopilotHttpQuota } from "~/services/copilot/runtime"

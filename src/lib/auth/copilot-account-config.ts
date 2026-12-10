@@ -1,6 +1,6 @@
 import { getCopilotCredentialEncryptionKey } from "./credential-crypto"
-import { isGitHubCopilotEnabled } from "../providers/github-copilot-provider"
-import { HTTPError } from "../http/http-error"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 
 export type CopilotOAuthApp = "default" | "opencode"
 

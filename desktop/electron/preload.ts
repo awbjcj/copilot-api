@@ -118,6 +118,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('config:get-provider-management'),
   getProviderModelOptions: () =>
     ipcRenderer.invoke('config:get-provider-model-options'),
+  getProviderPricing: (provider?: string) =>
+    ipcRenderer.invoke('config:get-provider-pricing', provider),
+  getModelsDevPricingTemplates: (providerId?: string) =>
+    ipcRenderer.invoke('config:get-models-dev-pricing-templates', providerId),
   saveProviderManagementConfig: (input: unknown) =>
     ipcRenderer.invoke('config:save-provider-management', input),
   deleteProviderManagementConfig: (name: string, revision?: string) =>
@@ -132,6 +136,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     provider: 'github-copilot' | 'codex' | 'xai' | 'opencode-go',
   ) => ipcRenderer.invoke('server:fetch-subscription-usage', provider),
   fetchModels: () => ipcRenderer.invoke('server:fetch-models'),
+  fetchDiagnostics: () => ipcRenderer.invoke('server:fetch-diagnostics'),
   getClientIntegrations: (agent?: string) =>
     ipcRenderer.invoke('clients:get-state', agent),
   getClientModels: (client: string, apiKeyId?: string) =>

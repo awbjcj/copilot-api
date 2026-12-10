@@ -9,17 +9,20 @@ import {
   personalCopilotError,
 } from "~/lib/auth/copilot-account-config"
 import { decryptCopilotCredential } from "~/lib/auth/credential-crypto"
-import { CopilotUpstreamError, HTTPError } from "~/lib/http/http-error"
-import { requestContext } from "~/lib/http/request-context-store"
+import {
+  CopilotUpstreamError,
+  HTTPError,
+} from "@copilot-api/runtime/http/http-error"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 import { registerProcessCleanup } from "~/lib/process-cleanup"
-import { state, type State } from "~/lib/state"
-import type { Model, ModelsResponse } from "~/lib/types/models"
+import { state, type State } from "@copilot-api/runtime/state"
+import type { Model, ModelsResponse } from "@copilot-api/core/types/models"
 import { getModels } from "~/services/copilot/get-models"
 import {
   getCopilotToken,
   type GetCopilotTokenResponse,
-} from "~/lib/auth/github/get-copilot-token"
-import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
+} from "@copilot-api/runtime/auth/github/get-copilot-token"
+import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import {
   ensureSharedCopilotClientEnv,
   resolveCopilotRequestRuntime,

@@ -1,7 +1,7 @@
-import { requestContext } from "~/lib/http/request-context-store"
-import type { Model, ModelsResponse } from "~/lib/types/models"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
+import type { Model, ModelsResponse } from "@copilot-api/core/types/models"
 
-import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
+import { getRequestCopilotRuntime } from "@copilot-api/runtime/providers/github-copilot-provider"
 
 /**
  * Converts a Copilot upstream model ID to a client-friendly ID that Claude Code

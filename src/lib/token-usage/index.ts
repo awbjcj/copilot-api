@@ -1,10 +1,12 @@
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
-import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import {
+  GITHUB_COPILOT_PROVIDER,
+  getRequestCopilotRuntime,
+} from "@copilot-api/runtime/providers/github-copilot-provider"
 
 import { EventBus } from "../plugins/event-bus"
-import type { GatewayApiKeyConfig } from "../config/api-key-config"
-import { toUsdCostNanos } from "./currency"
+import type { GatewayApiKeyConfig } from "@copilot-api/runtime/config/api-key-config"
+import { toUsdCostNanos } from "@copilot-api/core/currency"
 import {
   resolveTokenUsageCost,
   xaiUsdTicksToCost,
@@ -54,6 +56,7 @@ export type {
 
 export interface TokenUsageEventInput extends UsageTokens {
   apiKey?: Pick<GatewayApiKeyConfig, "id" | "name">
+  baseUrl?: string | null
   codexPlanType?: string
   upstreamCredential?: string | null
   upstreamRequestId?: string | null
@@ -61,6 +64,7 @@ export interface TokenUsageEventInput extends UsageTokens {
   endpoint: TokenUsageEndpoint
   fallbackSessionId?: string | null
   model: string
+  modelsDevProviderId?: string | null
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null
@@ -71,10 +75,12 @@ export interface TokenUsageEventInput extends UsageTokens {
 }
 
 interface TokenUsageRecorderOptions {
+  baseUrl?: string | null
   serviceTier?: string | null
   endpoint: TokenUsageEndpoint
   fallbackSessionId?: string | null
   model: string
+  modelsDevProviderId?: string | null
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null
@@ -310,7 +316,7 @@ export function normalizeOpenAIUsage(
   const promptDetails = usage?.prompt_tokens_details
   const hasCacheCreationTokens = Boolean(
     promptDetails
-      && Object.hasOwn(promptDetails, "cache_creation_input_tokens"),
+    && Object.hasOwn(promptDetails, "cache_creation_input_tokens"),
   )
   const hasCachedTokens = Boolean(
     promptDetails && Object.hasOwn(promptDetails, "cached_tokens"),

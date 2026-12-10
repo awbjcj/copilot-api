@@ -1,14 +1,15 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 
+import type { AuthResult, AuthStatus } from "@copilot-api/core/types/admin"
 import {
   getCopilotAccounts,
   readSelectedGitHubToken,
   removeCopilotAccount,
   saveCopilotAccount,
-} from "~/lib/auth/copilot-accounts"
-import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
-import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
+} from "@copilot-api/runtime/auth/copilot-accounts"
+import { readGitHubTokenFromEnv } from "@copilot-api/runtime/auth/credential-store"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import {
   defaultOAuthLoginSessionManager,
   OAuthLoginSessionError,
@@ -18,23 +19,23 @@ import {
   getCodexAccounts,
   removeCodexAccount,
   selectCodexAccount,
-} from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 import {
   getXaiAccounts,
   removeXaiAccount,
   selectXaiAccount,
-} from "~/lib/auth/xai-token"
-import { loadModelsDevProviderOptions } from "~/lib/catalog/models-dev-cache"
-import { listEnabledProviders } from "~/lib/config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/auth/xai-token"
+import { loadModelsDevProviderOptions } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { listEnabledProviders } from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   configureProviderAuth,
   type ProviderAuthInput,
-} from "~/lib/config/provider-auth"
-import { HTTPError } from "~/lib/http/http-error"
-import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/config/provider-auth"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state } from "@copilot-api/runtime/state"
 
 const OAUTH_PROVIDERS = new Set<OAuthLoginProvider>(["copilot", "codex", "xai"])
 
@@ -167,20 +168,21 @@ export function createAuthAdminRoutes(
       : undefined
     const hasCopilotToken = Boolean(
       state.githubToken
-        ?? readGitHubTokenFromEnv()
-        ?? (await readSelectedGitHubToken().catch(() => null)),
+      ?? readGitHubTokenFromEnv()
+      ?? (await readSelectedGitHubToken().catch(() => null)),
     )
     const mode =
       hasCopilotToken && isGitHubCopilotEnabled() ? "copilot"
       : providers.length > 0 ? "provider"
       : "none"
 
-    return c.json({
+    const payload: AuthStatus = {
       success: mode !== "none",
       mode,
       providers,
       ...(externalSource ? { copilotExternalSource: externalSource } : {}),
-    })
+    }
+    return c.json(payload)
   })
 
   routes.get("/models-dev-providers", async (c) => {
@@ -214,7 +216,7 @@ export function createAuthAdminRoutes(
     }
 
     try {
-      const result = await withConfigMutation(() =>
+      const result: AuthResult = await withConfigMutation(() =>
         configureProvider(parsedBody.data as ProviderAuthInput),
       )
       await reloadConfig()
@@ -248,10 +250,11 @@ export function createAuthAdminRoutes(
       if (account.active) {
         await reloadConfig()
       }
-      return c.json({
+      const payload: AuthResult = {
         success: true,
         mode: account.active ? "copilot" : "none",
-      })
+      }
+      return c.json(payload)
     } catch (error) {
       // Never propagate an upstream GitHub 401 as an admin 401, which would
       // sign the user out of the Web Console.

@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 
-import { HTTPError } from "~/lib/http/http-error"
-import { getOauthAppConfig } from "~/lib/providers/api-config"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { getOauthAppConfig } from "@copilot-api/runtime/providers/api-config"
 import {
   invalidateCopilotAccountRuntime,
   resolvePersonalCopilotApiUrl,
   validatePersonalCopilotToken,
 } from "~/services/copilot/account-runtime"
-import { state, type State } from "~/lib/state"
-import { getCopilotToken } from "~/lib/auth/github/get-copilot-token"
-import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
+import { state, type State } from "@copilot-api/runtime/state"
+import { getCopilotToken } from "@copilot-api/runtime/auth/github/get-copilot-token"
+import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 
 import {
   type CopilotOAuthApp,

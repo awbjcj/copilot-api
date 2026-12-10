@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 
-import { requestContext } from "~/lib/http/request-context-store"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 import {
   createModelListResponse,
   getPersonalCopilotModelRecords,

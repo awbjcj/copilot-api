@@ -1,12 +1,12 @@
 import type { Context } from "hono"
 
 import { resolveRequestCopilotModels } from "~/services/copilot/account-runtime"
-import { requestContext } from "~/lib/http/request-context-store"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 
 import {
   getBuiltinProviderImageModelRecords,
   getBuiltinProviderModelRecords,
-} from "~/lib/catalog/builtin-provider-models"
+} from "@copilot-api/runtime/catalog/builtin-provider-models"
 import {
   getConfig,
   getModelMappings,
@@ -14,25 +14,25 @@ import {
   listEnabledProviders,
   type ProviderConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   GITHUB_COPILOT_PROVIDER,
   isGitHubCopilotAvailable,
   isGitHubCopilotEnabled,
-} from "~/lib/providers/github-copilot-provider"
+} from "@copilot-api/runtime/providers/github-copilot-provider"
 import { createHandlerLogger } from "~/lib/logger"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
 import { toClientModelId } from "~/lib/catalog/models"
-import { getModelsDevModel } from "~/lib/catalog/models-dev-cache"
+import { getModelsDevModel } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   getLocalProviderModelRecords,
   isProviderModelVisible,
   resolveProviderModelsDevId,
-} from "~/lib/catalog/provider-model-catalog"
+} from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { getProviderAgentModels } from "~/lib/config/provider-management"
-import { state } from "~/lib/state"
-import type { Model } from "~/lib/types/models"
+import { getProviderAgentModels } from "@copilot-api/runtime/config/provider-management"
+import { state } from "@copilot-api/runtime/state"
+import type { Model } from "@copilot-api/core/types/models"
 import { getModels as getCodexModels } from "~/services/codex/get-models"
 import { forwardProviderModels } from "~/services/providers/provider-proxy"
 

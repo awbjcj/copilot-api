@@ -5,7 +5,10 @@ import type {
   AnthropicResponse,
 } from "~/lib/types/anthropic"
 
-import { getClaudeAutoModel, resolveProviderConfigForModel } from "~/lib/config"
+import {
+  getClaudeAutoModel,
+  resolveProviderConfigForModel,
+} from "@copilot-api/runtime/config"
 import {
   fromClaudeDiscoveryModelId,
   isClaudePrintUserAgent,
@@ -18,6 +21,10 @@ import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { type TokenUsageEndpoint } from "~/lib/token-usage"
 import { setPluginRequestModel } from "~/lib/http/request-events"
+import {
+  supportsNativeMessagesSafeguards,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 
 import {
   hasWebSearchServerTool,
@@ -31,7 +38,10 @@ import {
   normalizeSystemMessages,
 } from "~/routes/messages/preprocess"
 
-import { forwardProviderMessages } from "~/services/providers/provider-proxy"
+import {
+  forwardProviderMessages,
+  resolveProviderEndpointUrl,
+} from "~/services/providers/provider-proxy"
 import {
   applyMissingExtraBody,
   applyModelDefaults,
@@ -97,6 +107,7 @@ export async function handleProviderMessagesForProvider(
     omitTrailingThinkingSignature,
     usageEndpoint,
   } = options
+  c.set("nativeMessagesSafeguards", false)
   setRequestUpstreamQuotaTarget(payload.model)
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
@@ -117,9 +128,19 @@ export async function handleProviderMessagesForProvider(
       configuredProvider,
       payload.model,
     )
-    const modelConfig = providerConfig.models?.[payload.model]
     const effectiveType = providerConfig.type
-    debugJson(logger, "provider.messages.request", { payload, provider })
+    c.set(
+      "nativeMessagesSafeguards",
+      effectiveType === "anthropic"
+        && supportsNativeMessagesSafeguards(
+          resolveProviderEndpointUrl(providerConfig, "messages"),
+        ),
+    )
+    const modelConfig = providerConfig.models?.[payload.model]
+    debugJson(logger, "provider.messages.request", {
+      payload: withoutMessagesSafeguards(payload),
+      provider,
+    })
 
     normalizeSystemMessages(payload)
 
@@ -181,7 +202,7 @@ export async function handleProviderMessagesForProvider(
     })
 
     debugJson(logger, "Translated provider.messages.request", {
-      payload,
+      payload: withoutMessagesSafeguards(payload),
       provider,
     })
     const upstreamResponse = await forwardProviderMessages(
@@ -202,8 +223,10 @@ export async function handleProviderMessagesForProvider(
 
     if (isStreamingResponse) {
       return streamProviderMessages({
+        baseUrl: providerConfig.baseUrl,
         c,
         modelConfig,
+        modelsDevProviderId: providerConfig.modelsDevProviderId,
         payload,
         pricingCurrency: providerConfig.pricingCurrency,
         provider,
@@ -214,8 +237,10 @@ export async function handleProviderMessagesForProvider(
 
     const jsonBody = (await upstreamResponse.json()) as AnthropicResponse
     return respondProviderMessagesJson(c, {
+      baseUrl: providerConfig.baseUrl,
       body: jsonBody,
       modelConfig,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
       provider,

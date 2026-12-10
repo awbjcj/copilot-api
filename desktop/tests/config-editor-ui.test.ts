@@ -16,7 +16,7 @@ import {
   defaultConfig,
   type AppConfig,
 } from '@copilot-api/runtime/config/config-store'
-import type { ConfigEditorReply } from '../src/lib/config-editor-errors'
+import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
 
 let win: Window
 let root: Root
@@ -159,6 +159,85 @@ async function reveal() {
 }
 
 describe('Desktop config editor', () => {
+  for (const { language, section, label, saveLabel } of [
+    {
+      language: 'en',
+      section: 'Model rules',
+      label: 'Claude Code server-side tool review model',
+      saveLabel: 'Save configuration',
+    },
+    {
+      language: 'zh',
+      section: '模型规则',
+      label: 'Claude Code 服务端工具审核模型',
+      saveLabel: '保存配置',
+    },
+  ]) {
+    test(`edits and clears the safeguards model in ${language}`, async () => {
+      win.localStorage.setItem('copilot-api-lang-pref', language)
+      win.document.documentElement.classList.toggle('dark', language === 'zh')
+      documentFixture.content =
+        '{"claudeSafeguardsModel":"github-copilot/gpt-6-luna"}'
+      await render()
+      await click(section)
+      expect(container.textContent).toContain(label)
+      const input = field('claudeSafeguardsModel')
+      expect(input.value).toBe('github-copilot/gpt-6-luna')
+
+      await change(input, 'gpt-6-luna')
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
+        'claudeSafeguardsModel',
+        'gpt-6-luna',
+      )
+
+      await change(input, '')
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[1][0].content)).toHaveProperty(
+        'claudeSafeguardsModel',
+        '',
+      )
+    })
+  }
+
+  for (const { language, section, label, saveLabel } of [
+    {
+      language: 'en',
+      section: 'Request settings',
+      label: 'Upload Copilot chat images',
+      saveLabel: 'Save configuration',
+    },
+    {
+      language: 'zh',
+      section: '请求设置',
+      label: 'Copilot 图片附件上传',
+      saveLabel: '保存配置',
+    },
+  ]) {
+    test(`persists the opt-in Copilot image switch in ${language}`, async () => {
+      win.localStorage.setItem('copilot-api-lang-pref', language)
+      win.document.documentElement.classList.toggle('dark', language === 'zh')
+      await render()
+      await click(section)
+      expect(container.textContent).toContain(label)
+      expect(field('useCopilotChatImageUploads').checked).toBe(false)
+
+      await act(async () => field('useCopilotChatImageUploads').click())
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
+        'useCopilotChatImageUploads',
+        true,
+      )
+
+      await act(async () => field('useCopilotChatImageUploads').click())
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[1][0].content)).toHaveProperty(
+        'useCopilotChatImageUploads',
+        false,
+      )
+    })
+  }
+
   test('saves while offline, preserving hidden credentials and unknown fields without displaying the config path', async () => {
     await render()
     await click('Request settings')
@@ -366,7 +445,7 @@ describe('Desktop config editor', () => {
     ).toBeUndefined()
   })
 
-  test('publishes mappings only after their display checkbox is selected and saved', async () => {
+  test('defaults mapping visibility switches to off and saves opt-in changes', async () => {
     documentFixture.content = JSON.stringify({
       modelMappings: {
         'team-fast': 'codex/gpt-6-sol',
@@ -374,21 +453,21 @@ describe('Desktop config editor', () => {
       },
     })
     await render(true)
-    const checkboxes = () => [
+    const switches = () => [
       ...container.querySelectorAll<HTMLInputElement>(
-        '#config-panel-form section input[type="checkbox"]',
+        '#config-panel-form section input[role="switch"]',
       ),
     ]
-    expect(checkboxes().map(({ checked }) => checked)).toEqual([false, false])
-    await act(async () => checkboxes()[0].click())
+    expect(switches().map(({ checked }) => checked)).toEqual([false, false])
+    await act(async () => switches()[0].click())
     expect(save).not.toHaveBeenCalled()
     await click('Save and apply')
     expect(JSON.parse(save.mock.calls[0][0].content)).toMatchObject({
       listedModelMappings: ['team-fast'],
     })
-    expect(checkboxes().map(({ checked }) => checked)).toEqual([true, false])
+    expect(switches().map(({ checked }) => checked)).toEqual([true, false])
 
-    await act(async () => checkboxes()[0].click())
+    await act(async () => switches()[0].click())
     await click('Save and apply')
     expect(JSON.parse(save.mock.calls[1][0].content)).toMatchObject({
       listedModelMappings: [],

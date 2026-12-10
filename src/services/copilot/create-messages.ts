@@ -1,8 +1,9 @@
 import consola from "consola"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import { events } from "fetch-event-stream"
 
-import type { CompactType } from "~/lib/http/compact"
-import type { SubagentMarker } from "~/lib/http/subagent"
+import type { CompactType } from "@copilot-api/runtime/http/compact"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -15,10 +16,10 @@ import {
   prepareForCompact,
   prepareInteractionHeaders,
   prepareMessageProxyHeaders,
-} from "~/lib/providers/api-config"
-import { getUpstreamTransportConfig } from "~/lib/config"
-import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
-import { CopilotUpstreamError } from "~/lib/http/http-error"
+} from "@copilot-api/runtime/providers/api-config"
+import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
+import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
+import { CopilotUpstreamError } from "@copilot-api/runtime/http/http-error"
 import {
   requestContext,
   setPluginRequestActualModel,
@@ -152,7 +153,7 @@ export const createMessages = async (
         method: "POST",
         headers,
         redirect: runtime.accountId ? "error" : undefined,
-        body: JSON.stringify(payload),
+        body: JSON.stringify(withoutMessagesSafeguards(payload)),
       },
       {
         clientSignal: options.clientSignal,

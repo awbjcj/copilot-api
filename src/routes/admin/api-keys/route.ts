@@ -9,25 +9,26 @@ import {
   removeConfiguredApiKey,
   upsertConfiguredApiKey,
   writeConfigToDisk,
-} from "~/lib/config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   isApiKeyActive,
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
   normalizeApiKeys,
-} from "~/lib/config/api-key-config"
+} from "@copilot-api/runtime/config/api-key-config"
 import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
-import type { ApiKeyQuotaUsage, GatewayApiKeyConfig } from "~/lib/types/api-key"
+import type {
+  ServerKeysConfig,
+  ServerKeysConfigUpdate,
+} from "@copilot-api/core/types/admin"
+import type {
+  ApiKeyQuotaUsage,
+  GatewayApiKeyConfig,
+} from "@copilot-api/core/types/api-key"
 
-interface ServerKeysConfig {
-  apiKeys: Array<string>
-  adminApiKey: string
-  isolateApiKeyUsage?: boolean
-}
-
-const serverKeysUpdateSchema = z
+const serverKeysUpdateSchema: z.ZodType<ServerKeysConfigUpdate> = z
   .object({
     apiKeys: z.array(z.string()).optional(),
     adminApiKey: z.string().nullable().optional(),

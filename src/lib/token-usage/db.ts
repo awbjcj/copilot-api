@@ -5,7 +5,7 @@ import {
   persistApiKeyQuotaLedger,
 } from "~/lib/auth/api-key-quota-store"
 import { SqliteDbStore, type SqliteDatabase } from "~/lib/storage/sqlite"
-import type { TokenUsageFilter } from "~/lib/types/token-usage"
+import type { TokenUsageFilter } from "@copilot-api/core/types/token-usage"
 import { initializeVideoUsageJobs } from "~/lib/video-settlement/db"
 
 let inlineUsageDbPath: string | null = null
@@ -65,6 +65,15 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
       session_id TEXT NOT NULL,
       account_id TEXT NOT NULL,
       PRIMARY KEY (provider, api_key_id, session_id)
+    )
+  `)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS copilot_chat_attachments (
+      account_key TEXT NOT NULL,
+      image_sha256 TEXT NOT NULL,
+      attachment_url TEXT NOT NULL,
+      updated_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (account_key, image_sha256)
     )
   `)
   db.exec(`

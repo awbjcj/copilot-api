@@ -212,9 +212,10 @@ await mock.module("undici", () => ({
   WebSocket: MockWebSocket,
 }))
 
-const { state } = await import("~/lib/state")
-const { getConfig, invalidateConfigCache } = await import("~/lib/config")
-const { PATHS } = await import("~/lib/storage/paths")
+const { state } = await import("@copilot-api/runtime/state")
+const { getConfig, invalidateConfigCache } =
+  await import("@copilot-api/runtime/config")
+const { PATHS } = await import("@copilot-api/runtime/storage/paths")
 const {
   buildResponsesWebSocketPoolKey,
   createResponses,
@@ -224,6 +225,7 @@ const {
   closeAllPooledWebSockets,
   createPooledWebSocketStream,
   evictAccountWebSockets,
+  getResponsesWebSocketPoolDiagnostics,
   ResponsesWebSocketInactivityTimeoutError,
   ResponsesWebSocketMessageTooLargeError,
   ResponsesWebSocketOpenTimeoutError,
@@ -234,9 +236,8 @@ const {
   decodeResponsesWebSocketChunk,
   getResponsesStreamTerminalDisposition,
 } = await import("~/services/responses-websocket-helpers")
-const { createContinuableResponsesWebSocketStream } = await import(
-  "~/services/responses-websocket-continuation"
-)
+const { createContinuableResponsesWebSocketStream } =
+  await import("~/services/responses-websocket-continuation")
 
 const originalState = {
   accountType: state.accountType,
@@ -339,7 +340,7 @@ test.each([
 ])(
   "Responses websocket preserves output token replay include for unlisted models with config %j",
   async ({ models }) => {
-    getConfig().noEncryptedOutputModels = models
+    getConfig().noEncryptedOutputModels = models ? [...models] : undefined
     const payload: ResponsesPayload = {
       include: ["reasoning.encrypted_content", "output.encrypted_content"],
       input: "hello",
@@ -2400,6 +2401,7 @@ test("Copilot preserves the pooled checkpoint after a local oversized delta reje
 })
 
 test("evicts least recently used idle pooled websockets when maxIdleConnections is exceeded and closes all on shutdown", async () => {
+  let maxObservedActiveRequests = 0
   const runPooledTurn = async (poolKey: string, maxIdleConnections: number) => {
     const stream = createPooledWebSocketStream(
       {
@@ -2410,6 +2412,10 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
       },
       {
         createChunk: (data) => {
+          maxObservedActiveRequests = Math.max(
+            maxObservedActiveRequests,
+            getResponsesWebSocketPoolDiagnostics().activeRequests,
+          )
           const parsed = JSON.parse(data) as { type?: string }
           return { data, event: parsed.type }
         },
@@ -2437,6 +2443,12 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
     expect(MockWebSocket.instances).toHaveLength(2)
     expect(MockWebSocket.instances[0].readyState).toBe(MockWebSocket.OPEN)
     expect(MockWebSocket.instances[1].readyState).toBe(MockWebSocket.OPEN)
+    expect(maxObservedActiveRequests).toBe(1)
+    expect(getResponsesWebSocketPoolDiagnostics()).toMatchObject({
+      activeRequests: 0,
+      idleConnections: 2,
+      totalPooledRequests: 3,
+    })
 
     // Adding a third idle socket evicts lru-b (instances[1]), keeping lru-a and lru-c open.
     await runPooledTurn("lru-c", 2)
@@ -2453,6 +2465,11 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
     closeAllPooledWebSockets()
     expect(MockWebSocket.instances[0].readyState).toBe(MockWebSocket.CLOSED)
     expect(MockWebSocket.instances[2].readyState).toBe(MockWebSocket.CLOSED)
+    expect(getResponsesWebSocketPoolDiagnostics()).toMatchObject({
+      activeRequests: 0,
+      idleConnections: 0,
+      totalPooledRequests: 0,
+    })
   } finally {
     closeAllPooledWebSockets()
   }

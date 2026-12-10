@@ -1,6 +1,6 @@
 import consola from "consola"
 import { registerProcessCleanup } from "~/lib/process-cleanup"
-import { getSqliteDbPath } from "~/lib/storage/paths"
+import { getSqliteDbPath } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { setInlineUsageDbPath } from "./db"
@@ -57,6 +57,23 @@ export function isUsageStoreClosing(): boolean {
 
 export function isUsageWorkerFailed(): boolean {
   return worker?.failed === true
+}
+
+export function getUsageStoreHealthStatus(): {
+  enabled: boolean
+  status: "ok" | "degraded" | "disabled" | "closing"
+} {
+  const enabled = isTokenUsageStorageEnabled()
+  if (!enabled) {
+    return { enabled: false, status: "disabled" }
+  }
+  if (isUsageStoreClosing()) {
+    return { enabled: true, status: "closing" }
+  }
+  if (isUsageWorkerFailed()) {
+    return { enabled: true, status: "degraded" }
+  }
+  return { enabled: true, status: "ok" }
 }
 
 export function getUsageWorker(): UsageWorkerClient {

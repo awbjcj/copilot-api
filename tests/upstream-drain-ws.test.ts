@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 const originalFetch = globalThis.fetch
 const originalCopilotToken = state.copilotToken
 const originalCodexToken = state.codexAccessToken
@@ -66,9 +66,11 @@ describe("copilot messages drain", () => {
     const gate = new Promise<Response>((resolve) => {
       resolveFetch = resolve
     })
+    const dispatched = Promise.withResolvers<void>()
     const scope = globalThis as unknown as { fetch: typeof fetch }
     scope.fetch = mock((_input: string | URL | Request, init?: RequestInit) => {
       upstreamSignal = init?.signal as AbortSignal
+      dispatched.resolve()
       return gate
     }) as unknown as typeof fetch
     const client = new AbortController()
@@ -81,7 +83,7 @@ describe("copilot messages drain", () => {
       undefined,
       { clientSignal: client.signal, requestId: "request-1" },
     )
-    await Promise.resolve()
+    await dispatched.promise
     client.abort(new Error("client disconnected"))
     resolveFetch(
       new Response(

@@ -4,7 +4,7 @@ import type { Context } from "hono"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
-import { resolveMappedModelTargets } from "~/lib/config"
+import { resolveMappedModelTargets } from "@copilot-api/runtime/config"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
@@ -13,7 +13,7 @@ import {
 } from "~/services/copilot/account-runtime"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { writeSSEIfConnected } from "~/lib/http/sse"
-import { requestContext } from "~/lib/http/request-context-store"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import {
