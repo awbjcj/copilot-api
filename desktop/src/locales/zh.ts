@@ -634,9 +634,11 @@ const zh: Locale = {
     tokenUsageCost: '费用',
     tokenUsageAverageFirstToken: '平均首 token',
     tokenUsageOutputSpeed: '输出速度',
-    tokenUsageDuration: '总耗时',
+    tokenUsageDuration: '耗时',
+    tokenUsageDurationBreakdown:
+      '主请求耗时 {{main}}\nSafeguard 审核耗时 {{review}}\n总耗时 {{total}}',
     tokenUsageTimingHint:
-      '从思考开始或首段有效输出计时；速度为输出 token 数除以生成耗时。仅统计有效的完整请求。',
+      '生成耗时从思考开始或首段有效输出算起，扣除 Safeguard 审核等待时间。速度为输出 token 数除以生成耗时。仅统计有效的完整请求。',
     tokenUsageEvents: '事件明细',
     tokenUsageInput: '输入',
     tokenUsageModel: '模型',
@@ -903,7 +905,7 @@ const zh: Locale = {
       claudeSafeguardsModel: {
         label: 'Claude Code 服务端工具审核模型',
         description:
-          'GitHub Copilot 可直接填模型 ID，例如 gpt-6-luna。其他服务商填 provider/model。留空关闭网关审核。',
+          '审核模型（含默认小模型）必须支持 JSON Schema 结构化输出。GitHub Copilot 可直接填模型 ID，例如 gpt-6-luna。其他服务商填 provider/model。清空此项会关闭网关审核。选择「恢复默认值」可使用当前服务商的小模型。',
       },
       modelReasoningEfforts: {
         label: '模型默认推理强度',

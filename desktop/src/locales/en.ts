@@ -671,8 +671,10 @@ const en = {
     tokenUsageAverageFirstToken: 'Avg. TTFT',
     tokenUsageOutputSpeed: 'Output speed',
     tokenUsageDuration: 'Duration',
+    tokenUsageDurationBreakdown:
+      'Main request {{main}}\nSafeguard review {{review}}\nTotal {{total}}',
     tokenUsageTimingHint:
-      'Timed from thinking start or first output. Speed is output tokens divided by generation time. Only valid completed requests contribute.',
+      'Generation time starts at thinking or first output and excludes Safeguard review. Speed is output tokens divided by generation time. Only valid completed requests contribute.',
     tokenUsageEvents: 'Event details',
     tokenUsageInput: 'Input',
     tokenUsageModel: 'Model',
@@ -962,7 +964,7 @@ const en = {
       claudeSafeguardsModel: {
         label: 'Claude Code server-side tool review model',
         description:
-          'Enter a GitHub Copilot model ID such as gpt-6-luna, or provider/model for another provider. Leave empty to disable gateway review.',
+          'All reviewers, including the default small model, must support structured output with JSON Schema. Enter a GitHub Copilot model ID such as gpt-6-luna, or provider/model for another provider. Clear the value to disable gateway review. Reset to default to use the active provider’s small model.',
       },
       modelReasoningEfforts: {
         label: 'Default reasoning effort',

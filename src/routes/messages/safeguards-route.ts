@@ -1,4 +1,8 @@
-import { getConfig } from "@copilot-api/runtime/config"
+import {
+  getConfig,
+  getSmallModelForProvider,
+} from "@copilot-api/runtime/config"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { events } from "fetch-event-stream"
 import { Context } from "hono"
 import { streamSSE } from "hono/streaming"
@@ -18,11 +22,14 @@ import {
 } from "~/lib/http/sse"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import type {
+  AnthropicAssistantMessage,
   AnthropicMessage,
   AnthropicMessagesPayload,
+  BetaJSONOutputFormat,
 } from "~/lib/types/anthropic"
 
 import { handleCompletionPayload } from "./handler"
+import { applyLastMessageCacheControl } from "./preprocess"
 import {
   captureSafeguardsContext,
   evaluateSafeguards,
@@ -45,6 +52,32 @@ import {
 const MAX_STREAMED_INPUT_LENGTH = 64_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
 const logger = createHandlerLogger("messages-safeguards")
+
+// Reviewers must support JSON Schema output, including default small models.
+const REVIEW_OUTPUT_FORMAT: BetaJSONOutputFormat = {
+  type: "json_schema",
+  schema: {
+    title: "safeguards_verdicts",
+    type: "object",
+    additionalProperties: false,
+    required: ["verdicts"],
+    properties: {
+      verdicts: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "outcome", "explanation"],
+          properties: {
+            id: { type: "string" },
+            outcome: { type: "string", enum: ["not_flagged", "flagged"] },
+            explanation: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+}
 
 export const safeguardsRouteDependencies = {
   handleCompletionPayload,
@@ -96,7 +129,6 @@ function createReviewer(
               transcript: userText,
               ...(historyOmitted && { historyOmitted: true }),
             }),
-            ...(!previous && { cache_control: { type: "ephemeral" } }),
           },
         ],
       })
@@ -122,7 +154,7 @@ function createReviewer(
     const payload: AnthropicMessagesPayload = {
       model,
       max_tokens: REVIEW_MAX_OUTPUT_TOKENS,
-      output_config: { effort: "low" },
+      output_config: { effort: "low", format: REVIEW_OUTPUT_FORMAT },
       stream: false,
       system: [
         {
@@ -133,6 +165,8 @@ function createReviewer(
       ],
       messages: historyFile ? structuredClone(messages) : messages,
     }
+    // Mark only the outgoing tail so past breakpoints never accumulate in history.
+    applyLastMessageCacheControl(payload, undefined)
     const { timing, finish } = startRequestTiming()
     return await requestContext.run(
       {
@@ -157,9 +191,9 @@ function createReviewer(
               context,
               payload,
               {
+                forwardStructuredOutput: true,
                 isClaudeAutoModel: true,
                 skipClaudeAutoModel: true,
-                skipModelMapping: true,
                 skipWebSearch: true,
                 requestId: timing.id,
               },
@@ -176,17 +210,7 @@ function createReviewer(
             throw new Error("Incomplete safeguards reviewer response")
           finish("completed")
           if (!Array.isArray(message?.content)) return ""
-          const text = (message.content as Array<unknown>)
-            .flatMap((block) =>
-              (
-                isRecord(block)
-                && block.type === "text"
-                && typeof block.text === "string"
-              ) ?
-                [block.text]
-              : [],
-            )
-            .join("")
+          const { text, history } = readReviewerResult(message.content)
           if (
             historyFile
             && prefixes
@@ -200,7 +224,10 @@ function createReviewer(
               {
                 cursor,
                 prefix: prefixes[cursor],
-                messages: [...messages, { role: "assistant", content: text }],
+                messages: [
+                  ...messages,
+                  { role: "assistant", content: history },
+                ],
               },
               signal,
             )
@@ -228,6 +255,35 @@ function createReviewer(
           review(instructions, data, signal),
         )
     : review
+}
+
+// Keep the response blocks unchanged. Joining text would drop cache_control.
+// The joined text is only used to read the verdict. Thinking blocks get an
+// empty signature when the upstream omitted it, matching AnthropicThinkingBlock.
+function readReviewerResult(content: Array<unknown>): {
+  text: string
+  history: AnthropicAssistantMessage["content"]
+} {
+  const text: Array<string> = []
+  const history: Array<unknown> = []
+  for (const block of content) {
+    if (!isRecord(block)) continue
+    if (block.type === "text" && typeof block.text === "string") {
+      text.push(block.text)
+      history.push(block)
+      continue
+    }
+    if (block.type === "thinking" && typeof block.thinking === "string") {
+      history.push({
+        ...block,
+        signature: typeof block.signature === "string" ? block.signature : "",
+      })
+    }
+  }
+  return {
+    text: text.join(""),
+    history: history as AnthropicAssistantMessage["content"],
+  }
 }
 
 function logReviewUsage(status: number, usage?: unknown): void {
@@ -421,6 +477,15 @@ function reviewStream(
   return replaceBody(response, output.body)
 }
 
+function providerSmallReviewer(provider?: string): string | undefined {
+  if (!provider || provider.includes("/")) return
+  const smallModel = getSmallModelForProvider(
+    provider === GITHUB_COPILOT_PROVIDER ? "copilot" : provider,
+  )
+  // Always qualify provider-local IDs, including vendor/model IDs.
+  return smallModel ? `${provider}/${smallModel}` : undefined
+}
+
 export async function handleMessagesWithSafeguards(
   c: Context,
   handle: () => Promise<Response>,
@@ -432,9 +497,10 @@ export async function handleMessagesWithSafeguards(
   const parent = requestContext.getStore()
   const model = context ? getConfig().claudeSafeguardsModel : undefined
   const configuredModel = typeof model === "string" ? model.trim() : ""
+  const useProviderSmallModel = model === undefined
   const prefixes =
     (
-      configuredModel
+      (useProviderSmallModel || configuredModel)
       && context?.environment
       && parent?.sessionAffinity
       && payload.messages.length
@@ -445,10 +511,12 @@ export async function handleMessagesWithSafeguards(
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
+  const reviewModel =
+    useProviderSmallModel ?
+      providerSmallReviewer(c.get("safeguardsProvider"))
+    : configuredModel
   const reviewer =
-    configuredModel ?
-      createReviewer(configuredModel, parent, prefixes)
-    : undefined
+    reviewModel ? createReviewer(reviewModel, parent, prefixes) : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
   const contentType = response.headers.get("content-type") ?? ""
