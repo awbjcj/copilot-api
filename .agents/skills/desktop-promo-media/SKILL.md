@@ -1,6 +1,6 @@
 ---
 name: desktop-promo-media
-description: Generate or refresh Copilot API promotional media from a running local Desktop/gateway instance — including a 1280x640 GitHub Social Preview PNG (from docs/hero/copilot-api-hero.svg) and a ~30s sanitized 1280x720 H.264 Desktop demo MP4 (light or dark theme, English or Chinese). Use whenever preparing release showcases for GitHub README, X, Reddit, Linux.do, or V2EX.
+description: Export the Copilot API GitHub social preview PNG or record a sanitized MP4 of the Desktop app when the user requests either asset.
 ---
 
 # Desktop Promo Media
@@ -16,7 +16,8 @@ Generate release-ready promotional assets locally without committing large binar
   ```sh
   bun run --cwd desktop build
   ```
-- Start the local gateway (or open Copilot API Desktop with the server running on its configured port, default `4141`).
+- Only the video needs the built renderer, gateway and ffmpeg. For the PNG, use the workspace Electron runtime and source SVG.
+- For video, confirm the local gateway and port belong to the intended Desktop instance before using its keys. The recorder reads `desktop-config.json` from `~/.local/share/copilot-api/` and resolves the gateway configuration separately.
 - Ensure `ffmpeg` is available on `PATH` (or pass `--ffmpeg <path-to-ffmpeg>`). If `ffmpeg` is not installed globally, install `ffmpeg-static` into a temporary directory outside the repository and pass its binary path via `--ffmpeg`.
 
 ## Commands
@@ -48,6 +49,7 @@ Options:
 - `--theme light|dark`: Desktop UI theme (default: `light`)
 - `--lang en|zh`: UI language and overlay captions (default: `en`)
 - `--port <number>`: Override local gateway port (defaults to `lastPort` in `~/.local/share/copilot-api/desktop-config.json` or `4141`)
+- `--api-home <directory>` selects the directory containing `config.json`. Otherwise the recorder checks `COPILOT_API_HOME`, Desktop's saved `apiHome` and then `~/.local/share/copilot-api/`, in order.
 - `--ffmpeg <path>`: Explicit path to `ffmpeg` executable (defaults to `ffmpeg` on `PATH`)
 - `--out <path>`: Output MP4 path (default: `<os.tmpdir>/copilot-api-promo/copilot-api-demo.mp4`)
 
@@ -57,7 +59,7 @@ The collector script automatically sanitizes live data in a temporary file (dele
 - Gateway client keys, admin keys, and provider API keys are masked (`********` / `••••••••••••••••`) with no visible prefix or suffix.
 - Auth header on Dashboard is masked (`x-api-key: ********`).
 - Local user home directory paths and OS usernames in client integration states are replaced with `~` / `user`.
-- Request/trace/session identifiers in token-usage events are replaced with synthetic labels.
+- Request, trace and session identifiers in token-usage events are replaced with synthetic labels. The collector omits upstream account labels from events and usage summaries.
 
 Never commit generated `.mp4` files or raw live snapshots into the Git repository.
 

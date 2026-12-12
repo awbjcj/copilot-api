@@ -14,6 +14,7 @@ export function parseDemoArgs(argv) {
   const opts = {
     theme: "light",
     lang: "en",
+    apiHome: /** @type {string | undefined} */ (undefined),
     port: /** @type {number | undefined} */ (undefined),
     ffmpeg: "ffmpeg",
     out: path.join(os.tmpdir(), "copilot-api-promo", "copilot-api-demo.mp4"),
@@ -26,6 +27,11 @@ export function parseDemoArgs(argv) {
     } else if (arg === "--lang" && argv[i + 1]) {
       const value = argv[++i]
       if (value === "en" || value === "zh") opts.lang = value
+    } else if (arg === "--api-home") {
+      const value = argv[++i]?.trim()
+      if (!value || value.startsWith("--"))
+        throw new Error("--api-home requires a directory")
+      opts.apiHome = path.resolve(value)
     } else if (arg === "--port" && argv[i + 1]) {
       opts.port = Number(argv[++i])
     } else if (arg === "--ffmpeg" && argv[i + 1]) {
@@ -100,6 +106,7 @@ export function maskProviderManagement(providerManagementRaw) {
   const rawProviders = providerManagementRaw?.providers
   return {
     ...providerManagementRaw,
+    configPath: "~/.local/share/copilot-api/config.json",
     providers:
       Array.isArray(rawProviders) ?
         rawProviders.map((v) =>
@@ -122,6 +129,8 @@ export function sanitizeEvents(pageData) {
       ...ev,
       session_id:
         ev.session_id ? `session-${String(i + 1).padStart(2, "0")}` : "",
+      ...(ev.root_session_id && { root_session_id: `root-${i + 1}` }),
+      ...(ev.upstream_credential && { upstream_credential: null }),
       user_id: "",
       trace_id: `trace-${i + 1}`,
       request_id: `req-${i + 1}`,
@@ -154,28 +163,40 @@ async function importRepoModule(repoRoot, relativePath) {
 export async function collectSanitizedSnapshot(opts, deps = {}) {
   const repoRoot = deps.repoRoot ?? defaultRepoRoot
   const home = deps.home ?? os.homedir()
+  const env = deps.env ?? process.env
   const fetchFn = deps.fetch ?? fetch
 
   const stateDir = path.join(home, ".local", "share", "copilot-api")
   const desktopCfgPath = path.join(stateDir, "desktop-config.json")
-  const appCfgPath = path.join(stateDir, "config.json")
-
   const desktopCfg =
     fs.existsSync(desktopCfgPath) ?
       JSON.parse(fs.readFileSync(desktopCfgPath, "utf8"))
     : {}
-  const appCfg =
+  const apiHome =
+    opts.apiHome
+    || env.COPILOT_API_HOME
+    || desktopCfg.apiHome?.trim()
+    || stateDir
+  const appCfgPath = path.join(apiHome, "config.json")
+  if (opts.apiHome && !fs.existsSync(appCfgPath)) {
+    throw new Error("Missing config.json in the requested API home")
+  }
+  // Editable config readers can persist migrations during a capture.
+  const { migrateApiKeyConfig } =
+    await import("@copilot-api/runtime/config/config-store")
+  const appCfg = migrateApiKeyConfig(
     fs.existsSync(appCfgPath) ?
       JSON.parse(fs.readFileSync(appCfgPath, "utf8"))
-    : {}
+    : {},
+  )
   const desktopPkg = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "desktop", "package.json"), "utf8"),
   )
 
-  const normalizeApiKeyRecords =
-    deps.normalizeApiKeyRecords
-    ?? (await import("@copilot-api/runtime/config/api-key-config"))
-      .normalizeApiKeyRecords
+  const { isApiKeyActive, normalizeApiKeyRecords } =
+    await import("@copilot-api/runtime/config/api-key-config")
+  const { getProviderManagementConfig } =
+    await import("@copilot-api/runtime/config/provider-management")
   const getDesktopProviderManagementConfig =
     deps.getDesktopProviderManagementConfig
     ?? (
@@ -184,10 +205,10 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
         "desktop/electron/provider-management.ts",
       )
     ).getDesktopProviderManagementConfig
-  const loadProviderModelOptions =
-    deps.loadProviderModelOptions
-    ?? (await import("@copilot-api/runtime/catalog/provider-model-options"))
-      .loadProviderModelOptions
+  const { loadCachedModelsDevCatalog } =
+    await import("@copilot-api/runtime/catalog/models-dev-cache")
+  const { buildProviderModelOptions } =
+    await import("@copilot-api/runtime/catalog/provider-model-options")
   const createClientIntegrations =
     deps.createClientIntegrations
     ?? (
@@ -202,9 +223,7 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
 
   const adminKey = appCfg.auth?.adminApiKey
   const rawApiKeys = normalizeApiKeyRecords(appCfg.auth?.apiKeyConfigs)
-  const firstClientKey =
-    rawApiKeys.find((k) => k.enabled !== false)?.key
-    ?? appCfg.auth?.apiKeys?.[0]
+  const firstClientKey = rawApiKeys.find((key) => isApiKeyActive(key))?.key
 
   const adminHeaders = adminKey ? { "x-api-key": adminKey } : {}
   const clientHeaders = firstClientKey ? { "x-api-key": firstClientKey } : {}
@@ -213,6 +232,7 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
     try {
       const res = await fetchFn(url, {
         headers,
+        redirect: "error",
         signal: AbortSignal.timeout(8000),
       })
       if (!res.ok) return null
@@ -222,14 +242,32 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
     }
   }
 
+  const getUsage = async (period) => {
+    const url = `${baseUrl}/admin/token-usage`
+    const [summary, daily, events, sessions] = await Promise.all([
+      getJson(`${url}?period=${period}`, adminHeaders),
+      getJson(`${url}/daily?period=${period}`, adminHeaders),
+      getJson(
+        `${url}/events?period=${period}&page=1&page_size=20`,
+        adminHeaders,
+      ),
+      getJson(
+        `${url}/sessions?period=${period}&page=1&page_size=5`,
+        adminHeaders,
+      ),
+    ])
+    return {
+      summary: summary && { ...summary, upstreamCredentials: [] },
+      daily,
+      events: sanitizeEvents(events),
+      sessions: sanitizeSessions(sessions),
+    }
+  }
+
   const [
     models,
-    usage30d,
-    daily30d,
-    events30d,
-    sessions30d,
-    usageToday,
-    dailyToday,
+    month,
+    today,
     apiKeyQuotaUsage,
     subCopilot,
     subCodex,
@@ -237,21 +275,8 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
     subOpencodeGo,
   ] = await Promise.all([
     getJson(`${baseUrl}/models`, clientHeaders),
-    getJson(`${baseUrl}/admin/token-usage?period=last_30_days`, adminHeaders),
-    getJson(
-      `${baseUrl}/admin/token-usage/daily?period=last_30_days`,
-      adminHeaders,
-    ),
-    getJson(
-      `${baseUrl}/admin/token-usage/events?period=last_30_days&page=1&page_size=20`,
-      adminHeaders,
-    ),
-    getJson(
-      `${baseUrl}/admin/token-usage/sessions?period=last_30_days&page=1&page_size=5`,
-      adminHeaders,
-    ),
-    getJson(`${baseUrl}/admin/token-usage?period=today`, adminHeaders),
-    getJson(`${baseUrl}/admin/token-usage/daily?period=today`, adminHeaders),
+    getUsage("last_30_days"),
+    getUsage("today"),
     getJson(`${baseUrl}/admin/api-keys/usage`, adminHeaders),
     getJson(`${baseUrl}/admin/usage/github-copilot`, adminHeaders),
     getJson(`${baseUrl}/admin/usage/codex`, adminHeaders),
@@ -260,14 +285,35 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
   ])
 
   const maskedManagedKeys = maskManagedKeys(rawApiKeys)
-  const providerManagement = maskProviderManagement(
-    await Promise.resolve(getDesktopProviderManagementConfig()),
-  )
-  const providerModelOptions = await Promise.resolve(loadProviderModelOptions())
+  // The desktop token reader and catalog loader use the runtime's path table.
+  const { PATHS, reconfigurePaths } =
+    await import("@copilot-api/runtime/storage/paths")
+  const previousPaths = { ...PATHS }
+  let providerManagement, providerModelOptions
+  try {
+    reconfigurePaths({
+      homeDir: apiHome,
+      oauthApp:
+        env.COPILOT_API_OAUTH_APP
+        || (desktopCfg.oauthApp === "opencode" ? "opencode" : ""),
+      enterpriseUrl:
+        env.COPILOT_API_ENTERPRISE_URL || desktopCfg.enterpriseUrl?.trim(),
+    })
+    providerManagement = maskProviderManagement(
+      await getDesktopProviderManagementConfig(
+        getProviderManagementConfig(appCfg),
+      ),
+    )
+    await loadCachedModelsDevCatalog()
+    providerModelOptions = buildProviderModelOptions(appCfg)
+  } finally {
+    Object.assign(PATHS, previousPaths)
+  }
 
   const clients = createClientIntegrations({
     dataDir: resolveClientDataDir(home),
     resourceDir: repoRoot,
+    fetch: (url, init) => fetchFn(url, { ...init, redirect: "error" }),
     getGateway: async () => ({
       baseUrl: `http://localhost:${port}`,
       apiKeys: firstClientKey ? [firstClientKey] : [],
@@ -294,7 +340,7 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
   }
 
   const modelCount = Array.isArray(models?.data) ? models.data.length : 0
-  const cacheRate = computeCacheHitRate(usage30d?.totals)
+  const cacheRate = computeCacheHitRate(month.summary?.totals)
 
   return {
     version: desktopPkg.version || "latest",
@@ -344,22 +390,10 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
     managedApiKeys: maskedManagedKeys,
     apiKeyQuotaUsage: Array.isArray(apiKeyQuotaUsage) ? apiKeyQuotaUsage : [],
     models,
-    usageByPeriod: {
-      last_30_days: usage30d,
-      today: usageToday || usage30d,
-    },
-    dailyByPeriod: {
-      last_30_days: daily30d,
-      today: dailyToday || daily30d,
-    },
-    eventsByPeriod: {
-      last_30_days: sanitizeEvents(events30d),
-      today: sanitizeEvents(events30d),
-    },
-    sessionsByPeriod: {
-      last_30_days: sanitizeSessions(sessions30d),
-      today: sanitizeSessions(sessions30d),
-    },
+    usageByPeriod: { last_30_days: month.summary, today: today.summary },
+    dailyByPeriod: { last_30_days: month.daily, today: today.daily },
+    eventsByPeriod: { last_30_days: month.events, today: today.events },
+    sessionsByPeriod: { last_30_days: month.sessions, today: today.sessions },
     subscriptions: {
       "github-copilot": subCopilot,
       codex: subCodex,
@@ -461,10 +495,10 @@ function registerReadOnlyIpc() {
   ipcMain.handle('server:fetch-models', () => data.models)
   ipcMain.handle('server:fetch-usage', () => data.subscriptions['github-copilot'] || null)
   ipcMain.handle('server:fetch-subscription-usage', (_e, provider) => data.subscriptions?.[provider] ?? null)
-  ipcMain.handle('server:fetch-token-usage', (_e, period) => data.usageByPeriod?.[period] ?? data.usageByPeriod?.last_30_days ?? null)
-  ipcMain.handle('server:fetch-token-usage-daily', (_e, period) => data.dailyByPeriod?.[period] ?? data.dailyByPeriod?.last_30_days ?? null)
-  ipcMain.handle('server:fetch-token-usage-events', (_e, period) => data.eventsByPeriod?.[period] ?? data.eventsByPeriod?.last_30_days ?? null)
-  ipcMain.handle('server:fetch-token-usage-sessions', (_e, period) => data.sessionsByPeriod?.[period] ?? data.sessionsByPeriod?.last_30_days ?? null)
+  ipcMain.handle('server:fetch-token-usage', (_e, period) => data.usageByPeriod?.[period] ?? null)
+  ipcMain.handle('server:fetch-token-usage-daily', (_e, period) => data.dailyByPeriod?.[period] ?? null)
+  ipcMain.handle('server:fetch-token-usage-events', (_e, period) => data.eventsByPeriod?.[period] ?? null)
+  ipcMain.handle('server:fetch-token-usage-sessions', (_e, period) => data.sessionsByPeriod?.[period] ?? null)
   ipcMain.handle('server:get-logs', () => [])
   ipcMain.handle('server:clear-logs', () => 0)
 

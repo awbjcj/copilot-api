@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { rejects } from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+
+import type { TokenUsageEventRecord } from "@copilot-api/core/types/token-usage"
 
 import { invalidateConfigCache } from "@copilot-api/runtime/config"
 import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
@@ -165,6 +168,8 @@ describe("desktop-promo-media demo recorder helpers", () => {
       "zh",
       "--port",
       "5151",
+      "--api-home",
+      "demo-home",
       "--ffmpeg",
       "/usr/bin/ffmpeg",
       "--out",
@@ -174,6 +179,7 @@ describe("desktop-promo-media demo recorder helpers", () => {
       theme: "dark",
       lang: "zh",
       port: 5151,
+      apiHome: path.resolve("demo-home"),
       ffmpeg: "/usr/bin/ffmpeg",
       out: path.resolve("demo.mp4"),
     })
@@ -181,6 +187,23 @@ describe("desktop-promo-media demo recorder helpers", () => {
     const ignored = parseDemoArgs(["--theme", "neon", "--lang", "fr"])
     expect(ignored.theme).toBe("light")
     expect(ignored.lang).toBe("en")
+    expect(() => parseDemoArgs(["--api-home"])).toThrow("requires a directory")
+  })
+
+  test("fails before contacting the gateway if an explicit API home is missing its config", async () => {
+    let contacted = false
+    await rejects(
+      collectSanitizedSnapshot(parseDemoArgs(["--api-home", tempDir]), {
+        home: tempDir,
+        env: {},
+        fetch: () => {
+          contacted = true
+          throw new Error("unexpected request")
+        },
+      }),
+      /Missing config.json/,
+    )
+    expect(contacted).toBe(false)
   })
 
   test("resolves OS-specific client integration directories", () => {
@@ -231,22 +254,19 @@ describe("desktop-promo-media demo recorder helpers", () => {
       items: [
         {
           session_id: "real-sess-99",
+          root_session_id: "private-root",
+          upstream_credential: "private@example.org",
           user_id: "u-real",
           trace_id: "t-real",
           request_id: "r-real",
         },
         { session_id: "", user_id: "u-2", trace_id: "t-2", request_id: "r-2" },
       ],
-    }) as {
-      items: Array<{
-        session_id: string
-        user_id: string
-        trace_id: string
-        request_id: string
-      }>
-    }
+    }) as { items: Array<Partial<TokenUsageEventRecord>> }
     expect(events.items[0]).toEqual({
       session_id: "session-01",
+      root_session_id: "root-1",
+      upstream_credential: null,
       user_id: "",
       trace_id: "trace-1",
       request_id: "req-1",
@@ -290,12 +310,18 @@ describe("desktop-promo-media demo recorder helpers", () => {
       JSON.stringify({
         auth: {
           adminApiKey: "admin-super-secret",
+          apiKeys: ["retired-key"],
           apiKeyConfigs: [
             {
               id: "k1",
               name: "dev",
               key: "client-super-secret",
-              enabled: true,
+              enabled: false,
+            },
+            {
+              id: "k2",
+              key: "expired-key",
+              expiresAt: "2001-01-01T00:00:00.000Z",
             },
           ],
           isolateApiKeyUsage: true,
@@ -303,17 +329,17 @@ describe("desktop-promo-media demo recorder helpers", () => {
       }),
     )
 
+    const redirects: Array<RequestInit["redirect"]> = []
+    const modelKeys: Array<string | null> = []
     const snapshot = await collectSanitizedSnapshot(
       { theme: "light", lang: "en", port: 4141 },
       {
         repoRoot: tempDir,
         home: fakeHome,
-        normalizeApiKeyRecords: (
-          cfgs: unknown,
-        ): Array<Record<string, unknown>> =>
-          Array.isArray(cfgs) ? (cfgs as Array<Record<string, unknown>>) : [],
+        env: {},
         getDesktopProviderManagementConfig: () =>
           Promise.resolve({
+            configPath: path.join(stateDir, "config.json"),
             providers: [
               { name: "github-copilot", enabled: true },
               {
@@ -323,7 +349,6 @@ describe("desktop-promo-media demo recorder helpers", () => {
               },
             ],
           }),
-        loadProviderModelOptions: () => Promise.resolve({}),
         createClientIntegrations: () => ({
           getState: () =>
             Promise.resolve({
@@ -332,11 +357,24 @@ describe("desktop-promo-media demo recorder helpers", () => {
           getModels: (client: string) =>
             Promise.resolve([{ id: `${client}-model` }]),
         }),
-        fetch: (url: string) => {
+        fetch: (url: string, init: RequestInit) => {
+          redirects.push(init.redirect)
           if (url.endsWith("/models")) {
+            modelKeys.push(new Headers(init.headers).get("x-api-key"))
             return Promise.resolve({
               ok: true,
               json: () => Promise.resolve({ data: [{ id: "m1" }] }),
+            })
+          }
+          const { pathname, searchParams } = new URL(url)
+          const period = searchParams.get("period")
+          if (pathname === "/admin/token-usage/daily" && period === "today") {
+            return Promise.resolve({ ok: false })
+          }
+          if (pathname.startsWith("/admin/token-usage/")) {
+            return Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ period, items: [] }),
             })
           }
           if (url.includes("/admin/token-usage?")) {
@@ -344,6 +382,10 @@ describe("desktop-promo-media demo recorder helpers", () => {
               ok: true,
               json: () =>
                 Promise.resolve({
+                  period,
+                  upstreamCredentials: [
+                    { provider: "codex", credential: "private@example.org" },
+                  ],
                   totals: { input_tokens: 100, cache_read_input_tokens: 900 },
                 }),
             })
@@ -367,6 +409,15 @@ describe("desktop-promo-media demo recorder helpers", () => {
     expect(serialized).not.toContain("client-super-secret")
     expect(serialized).not.toContain("provider-secret-key")
     expect(serialized).not.toContain("tester")
+    expect(serialized).not.toContain("private@example.org")
+    expect(modelKeys).toEqual([null])
+    expect(new Set(redirects)).toEqual(new Set(["error"]))
+    expect(snapshot.dailyByPeriod.today).toBeNull()
+    for (const period of ["today", "last_30_days"] as const) {
+      expect(snapshot.eventsByPeriod[period]).toMatchObject({ period })
+      expect(snapshot.sessionsByPeriod[period]).toMatchObject({ period })
+      expect(snapshot.usageByPeriod[period]).toMatchObject({ period })
+    }
     expect(snapshot.version).toBe("2.9.99")
     expect(snapshot.modelCount).toBe(1)
     expect(snapshot.cacheRate).toBe("90.0")
@@ -385,94 +436,108 @@ describe("desktop-promo-media demo recorder helpers", () => {
     expect(recorderSource).toContain("yuv420p")
   })
 
-  test("smoke tests collectSanitizedSnapshot with real runtime and desktop imports", async () => {
-    const fakeHome = path.join(tempDir, "real-imports-tester")
-    const stateDir = path.join(fakeHome, ".local", "share", "copilot-api")
-    fs.mkdirSync(stateDir, { recursive: true })
-    fs.writeFileSync(
-      path.join(stateDir, "desktop-config.json"),
-      JSON.stringify({ lastPort: 4141, serverRuntime: "bun" }),
-    )
-    fs.writeFileSync(
-      path.join(stateDir, "config.json"),
-      JSON.stringify({
-        auth: {
-          adminApiKey: "admin-real-secret",
-          apiKeyConfigs: [
-            {
-              id: "k-real",
-              name: "real-key",
-              key: "client-real-secret",
-              enabled: true,
-            },
-          ],
-        },
-        providers: {
-          deepseek: {
-            enabled: true,
-            apiKey: "provider-real-secret",
-            models: { "deepseek-chat": {} },
+  test.each(["desktop", "environment", "argument"])(
+    "uses the %s API home for config and provider data without writing migrations",
+    async (source) => {
+      const fakeHome = path.join(tempDir, "real-imports-tester")
+      const stateDir = path.join(fakeHome, ".local", "share", "copilot-api")
+      const apiHome = path.join(tempDir, "private-api-home")
+      const otherHome = path.join(tempDir, "other-home")
+      fs.mkdirSync(apiHome)
+      fs.mkdirSync(stateDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(stateDir, "desktop-config.json"),
+        JSON.stringify({
+          lastPort: 4141,
+          apiHome: source === "desktop" ? apiHome : otherHome,
+        }),
+      )
+      fs.writeFileSync(
+        path.join(apiHome, "config.json"),
+        JSON.stringify({
+          auth: {
+            adminApiKey: "admin-real-secret",
+            apiKeys: ["client-real-secret"],
           },
-        },
-      }),
-    )
-
-    const originalPaths = { ...PATHS }
-    const originalFetch = globalThis.fetch
-    const stubFetch = () =>
-      Promise.resolve(
-        new Response(null, {
-          status: 404,
+          providers: {
+            deepseek: {
+              enabled: true,
+              apiKey: "provider-real-secret",
+              models: { "deepseek-chat": {} },
+            },
+          },
         }),
       )
 
-    reconfigurePaths({ homeDir: stateDir })
-    invalidateConfigCache()
-    globalThis.fetch = stubFetch as unknown as typeof fetch
-
-    try {
-      const snapshot = (await collectSanitizedSnapshot(
-        { theme: "light", lang: "en", port: 4141 },
-        {
-          home: fakeHome,
-          createClientIntegrations: () => ({
-            getState: () =>
-              Promise.resolve({
-                configPath: path.join(fakeHome, ".claude", "settings.json"),
-              }),
-            getModels: () => Promise.resolve([]),
+      const configPath = path.join(apiHome, "config.json")
+      const originalConfig = fs.readFileSync(configPath, "utf8")
+      const originalPaths = { ...PATHS }
+      const originalFetch = globalThis.fetch
+      const stubFetch = () =>
+        Promise.resolve(
+          new Response(null, {
+            status: 404,
           }),
-          fetch: () =>
-            Promise.resolve({
-              ok: false,
-              json: () => Promise.resolve(null),
-            }),
-        },
-      )) as {
-        managedApiKeys: Array<{ id: string; name: string; key: string }>
-        providerManagement: { providers: Array<{ name: string }> }
-        providerModelOptions: Record<string, Array<string>>
-      }
+        )
 
-      const serialized = JSON.stringify(snapshot)
-      expect(serialized).not.toContain("admin-real-secret")
-      expect(serialized).not.toContain("client-real-secret")
-      expect(serialized).not.toContain("provider-real-secret")
-      expect(snapshot.managedApiKeys).toHaveLength(1)
-      expect(snapshot.managedApiKeys[0]).toMatchObject({
-        id: "k-real",
-        name: "real-key",
-        key: "••••••••••••••••",
-      })
-      expect(Array.isArray(snapshot.providerManagement.providers)).toBe(true)
-      expect(snapshot.providerModelOptions).toHaveProperty("github-copilot")
-      expect(snapshot.providerModelOptions).toHaveProperty("deepseek")
-    } finally {
-      Object.assign(PATHS, originalPaths)
+      reconfigurePaths({ homeDir: stateDir })
       invalidateConfigCache()
-      globalThis.fetch = originalFetch
-    }
-  })
+      globalThis.fetch = stubFetch as unknown as typeof fetch
+
+      try {
+        const env =
+          source === "desktop" ?
+            {}
+          : { COPILOT_API_HOME: source === "environment" ? apiHome : otherHome }
+        const pathsBeforeCapture = { ...PATHS }
+        const snapshot = (await collectSanitizedSnapshot(
+          {
+            theme: "light",
+            lang: "en",
+            port: 4141,
+            apiHome: source === "argument" ? apiHome : undefined,
+          },
+          {
+            home: fakeHome,
+            env,
+            createClientIntegrations: () => ({
+              getState: () =>
+                Promise.resolve({
+                  configPath: path.join(fakeHome, ".claude", "settings.json"),
+                }),
+              getModels: () => Promise.resolve([]),
+            }),
+            fetch: () =>
+              Promise.resolve({
+                ok: false,
+                json: () => Promise.resolve(null),
+              }),
+          },
+        )) as {
+          managedApiKeys: Array<{ id: string; name: string; key: string }>
+          providerManagement: { providers: Array<{ name: string }> }
+          providerModelOptions: Record<string, Array<string>>
+        }
+
+        expect(fs.readFileSync(configPath, "utf8")).toBe(originalConfig)
+        expect(PATHS).toEqual(pathsBeforeCapture)
+        const serialized = JSON.stringify(snapshot)
+        expect(serialized).not.toContain(apiHome)
+        expect(serialized).not.toContain("admin-real-secret")
+        expect(serialized).not.toContain("client-real-secret")
+        expect(serialized).not.toContain("provider-real-secret")
+        expect(snapshot.managedApiKeys).toHaveLength(1)
+        expect(snapshot.managedApiKeys[0].key).toBe("••••••••••••••••")
+        expect(Array.isArray(snapshot.providerManagement.providers)).toBe(true)
+        expect(snapshot.providerModelOptions).toHaveProperty("github-copilot")
+        expect(snapshot.providerModelOptions).toHaveProperty("deepseek")
+      } finally {
+        Object.assign(PATHS, originalPaths)
+        invalidateConfigCache()
+        globalThis.fetch = originalFetch
+      }
+    },
+  )
 
   test("orchestrates runDesktopDemo and validates build outputs", async () => {
     const outMp4 = path.join(tempDir, "out", "demo.mp4")
