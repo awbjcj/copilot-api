@@ -1,9 +1,9 @@
 # CLI Reference (`scripts/image_gen.mjs`)
 
-Set a convenient script variable (works from any working directory):
+Set the absolute script path from the directory containing this skill's `SKILL.md`.
 
 ```bash
-export IMAGE_GEN=".agents/skills/copilot-api-imagegen/scripts/image_gen.mjs"
+export IMAGE_GEN="$PWD/scripts/image_gen.mjs"
 ```
 
 Run with `node` (Node.js 20+) or `bun`.

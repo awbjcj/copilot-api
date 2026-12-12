@@ -1,57 +1,26 @@
 ## Summary
 
-<!-- What changed and why. Link related issues when applicable. Keep it short and imperative, following the repo's Conventional Commit style (feat:, fix:, chore:, ...). -->
+<!-- Describe the resulting behavior, why it changed and any related issues. -->
 
 ## Code Review (Required)
 
-> [!IMPORTANT]
-> Every pull request in this repository **MUST** be reviewed with the project code-review skill before merge:
->
-> - Skill: `copilot-api-code-review` (`.agents/skills/copilot-api-code-review/SKILL.md`)
-> - Invoke it with a prompt such as: "Use the copilot-api-code-review skill to review this PR".
-> - The review output is written in English and **MUST be pasted in full below**, including the optional Suggestions section when present.
-> - A `BLOCKING` review decision must be resolved before merge. PRs without a completed code-review block will not be merged.
-
-### Review Output
-
-<!-- Paste the full copilot-api-code-review output here. Keep the complete CODE_REVIEW_SUMMARY block. -->
-
-- **Summary**:
-- **Context Checked**: <!-- Reviewed change set, baseline and rationale, evidence consulted, and material limitations. -->
-- **CHANGESET_SUMMARY**:
-- **CODE_REVIEW_SUMMARY**:
-
-  ```text
-  Review Decision: BLOCKING | NON_BLOCKING
-  Findings Total: <N> (CRITICAL=<n1>, HIGH_PRIORITY=<n2>, SUGGESTION=<n3>)
-
-  [CRITICAL]
-  None
-
-  [HIGH_PRIORITY]
-  None
-
-  [SUGGESTION]
-  None
-  ```
-
-- **Suggestions** (optional) <!-- Actionable follow-ups outside CODE_REVIEW_SUMMARY. Omit when empty. -->
-- **Test Notes**:
-- **Release Risk**: <!-- low / med / high + why -->
+<!-- Before merge, use the copilot-api-code-review skill from .agents/skills/copilot-api-code-review/SKILL.md.
+Paste its complete English PR review here, including the CODE_REVIEW_SUMMARY block and any suggestions.
+Resolve every BLOCKING finding and refresh the review before merging. -->
 
 ## Test Evidence
 
-<!-- Check what you actually ran. CI runs lint, both typechecks, bun run test:full, and bun run build. -->
+<!-- List the commands you ran and their results, including changed-code coverage. Reference Test Notes above for any details already recorded there. -->
 
-- [ ] `bun run lint:all` passes
-- [ ] `bun run typecheck` passes (root and `desktop/` when touched)
-- [ ] Tests pass <!-- Record the command, e.g. bun test --isolate tests/provider-resolver.test.ts or bun run test:full. -->
-- [ ] `bun run build` succeeds (`bun run build:desktop` for desktop/shared changes)
+- [ ] `bun run lint:all`
+- [ ] `bun run typecheck:all`
+- [ ] Relevant tests or `bun run test:full`
+- [ ] `bun run build` and, for desktop or shared server changes, `bun run build:desktop`
 
 ## Screenshots
 
-<!-- Required for desktop or pages/ UI changes; delete this section otherwise. -->
+<!-- Required for desktop or pages/ UI changes. Otherwise remove this section. -->
 
 ## Notes
 
-<!-- Migration/compatibility notes, follow-ups, or anything reviewers should know. -->
+<!-- Include any compatibility, migration or release notes. Remove this section when empty. -->

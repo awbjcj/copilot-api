@@ -1,9 +1,9 @@
 # CLI Reference (`scripts/video_gen.mjs`)
 
-Set a convenient script variable (works from any working directory):
+Set the absolute script path from the directory containing this skill's `SKILL.md`.
 
 ```bash
-export VIDEO_GEN=".agents/skills/copilot-api-videogen/scripts/video_gen.mjs"
+export VIDEO_GEN="$PWD/scripts/video_gen.mjs"
 ```
 
 Run with `node` (Node.js 20+) or `bun`.

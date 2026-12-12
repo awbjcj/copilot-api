@@ -1,9 +1,9 @@
 # CLI Reference (`scripts/web_search.mjs`)
 
-Set a convenient script variable (works from any working directory):
+Set the absolute script path from the directory containing this skill's `SKILL.md`.
 
 ```bash
-export WEB_SEARCH=".agents/skills/copilot-api-web-search/scripts/web_search.mjs"
+export WEB_SEARCH="$PWD/scripts/web_search.mjs"
 ```
 
 Run with `node` (Node.js 20+) or `bun`.

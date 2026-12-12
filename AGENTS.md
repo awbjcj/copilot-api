@@ -1,49 +1,27 @@
 # Repository Guidelines
 
-## Project Layout
+Keep changes scoped to the request. Use ES modules, strict TypeScript, camelCase for values and PascalCase for types. Derive fields from the actual contracts. Avoid `any`.
 
-- `src/`: Bun/TypeScript API gateway; `routes/` handles HTTP endpoints, `services/` integrates providers, `lib/` holds shared logic, and `lib/types/` defines OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages contracts.
-- `tests/`: gateway tests named after the features they cover; `pages/`: static web assets; `docs/`: documentation and screenshots; `plugin/`: plugin scripts.
-- `packages/core/`: private `@copilot-api/core` workspace package holding browser-safe contract types, config validation, and client presets shared by the gateway and desktop app.
-- `packages/runtime/`: private `@copilot-api/runtime` workspace package holding Node-side config, auth/OAuth, catalog, storage, and host utilities shared by the gateway and Electron main process.
-- `desktop/`: Electron app workspace package (`copilot-api-desktop`, managed by the root `bun.lock` with `bunfig.toml` isolated linking) with its own ESLint/TypeScript configs; root ESLint excludes both `desktop/` and `plugin/`.
+## Workspace
 
-## Commands
+Install once from the root with `bun install --frozen-lockfile`. The workspaces share `bun.lock` and use isolated linking.
 
-Run from the repository root unless noted:
-
-- `bun run dev` / `bun run start`: watch / production API entrypoint, with system CA enabled.
-- `bun run build`: package build; `bun run build:desktop`: desktop server bundle.
-- `bun run typecheck` / `bun run lint`: gateway TypeScript / ESLint checks.
-- `bun run typecheck:all` / `bun run lint:all`: gateway and desktop checks.
-- Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.
-- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/` run the full suite because Bun's changed-test selection can miss imports through workspace packages.
-- Run the full gateway, desktop, and plugin test suite with `bun run test:full`.
-- `bun run --cwd desktop test`: desktop tests; `bun run --cwd desktop build`: Electron app build.
-
-## Code Style
-
-- Use ES modules, strict TypeScript, and `~/*` imports within `src/`; avoid `any` and derive request/response fields from actual contract types.
-- Use `camelCase` for variables/functions, `PascalCase` for types/classes, and descriptive filenames such as `responses-stream-translation.ts`.
-- Format gateway files with `bun run lint --fix <files>`; use the desktop package's lint configuration for desktop files.
-- ESLint embeds Prettier options, including `semi: false`; do not run standalone `prettier` or `bunx prettier`.
-
-## Minimal Change Principle
-
-When adding new features or modifying existing ones, make only the changes necessary to meet the current requirements.
+- The Bun gateway lives in `src/`. Use `~/*` imports. HTTP handlers live in `routes/`, provider integrations in `services/`, and protocol contracts (Chat Completions, Responses, Messages, Gemini) in `lib/types/`.
+- Keep browser-safe contracts, validation and client presets in `packages/core/`. Keep Node-only config, storage, auth and catalog code in `packages/runtime/`.
+- For `desktop/` changes, read [desktop/AGENTS.md](desktop/AGENTS.md). The React renderer also powers the web console. `pages/` holds static assets and `plugin/` contains client and gateway plugins.
+- `bun run dev` / `bun run start` run the gateway with system CAs. `bun run build` builds the package and web console. `bun run build:desktop` builds only the desktop server bundle.
 
 ## Verification
 
-- Use Bun tests named `*.test.ts` in `tests/` or `desktop/tests/`, matching the affected package.
-- Use the test scripts above or pass explicit test files or directories to `bun test`. Redirect stdout and stderr to a temporary log file. Inspect and report only the result summary, relevant failures, and changed-code coverage.
-- Changed code must reach at least 80% unit test coverage; use `bun test --coverage <test-files>` to inspect coverage.
-- Test affected request translation, providers, auth, config, and streaming edge cases; run the relevant tests, lint, and typecheck for code changes, expanding validation for shared behavior.
-- For documentation-only changes, verify referenced paths/commands and inspect the diff; application tests are unnecessary.
+For docs only, check referenced paths, commands and the diff. For code, run affected tests, lint and typecheck. Expand checks for shared changes.
 
-## Security
+- Run `bun run lint` and `bun run typecheck` at root. Use `bun run lint:all` and `bun run typecheck:all` to include desktop. Root ESLint excludes `desktop/` and `plugin/`. Format with the affected package's ESLint (`bun run lint --fix <files>` at root). Never run standalone Prettier.
+- Put Bun `*.test.ts` files in `tests/` or `desktop/tests/`. Plugin tests can live under `plugin/`. Redirect both test streams to a temporary log. Inspect and report only the summary, relevant failures and changed-code coverage.
+- `bun run test:changed` selects uncommitted changes and runs the full suite for `packages/` changes. Use explicit paths for runtime file reads, subprocesses or missed dependencies, e.g. `bun test --isolate tests/provider-resolver.test.ts`. `bun run test:full` covers gateway, desktop and plugins.
+- Require at least 80% unit test coverage on changed code. Run `bun test --isolate --coverage <test-files>` and check the changed executable lines. Cover relevant translation, provider, auth, config and streaming edge cases.
 
-Never commit tokens, local credentials, or generated secrets; carefully check auth, proxy, TLS, and token refresh changes, especially in `src/lib/`, `src/auth.ts`, and `packages/runtime/src/auth/github/`.
+## Security and PRs
 
-## Commits and Pull Requests
+Never commit credentials or generated secrets. Check proxy, TLS, auth and token refresh changes carefully, especially in `src/lib/`, `src/auth.ts` and `packages/runtime/src/auth/`.
 
-Use short, imperative Conventional Commit subjects such as `feat: support custom provider auth flow`; PRs should describe the resulting behavior, link relevant issues, list checks and results, and include screenshots for desktop/UI changes.
+Use short imperative Conventional Commit subjects. Follow the [PR template](.github/PULL_REQUEST_TEMPLATE.md) for the required project review, related issues, check results and UI screenshots.

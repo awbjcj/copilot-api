@@ -9,7 +9,7 @@ Use the running Desktop app, its live gateway data, and its saved settings. Insp
 
 ## Capture
 
-1. Identify the running Copilot API Desktop window and use the session's supported window capture controls. On macOS, use native window capture when the system title controls should appear. On Windows, use Computer Use when its JavaScript runtime is available.
+1. Identify the running Copilot API Desktop window and use the session's available window capture controls. On macOS, use native window capture when the system title controls should appear.
 2. Open each requested view and wait for its data to load. Capture the application window. Use the same period on Dashboard and Token usage when comparing their totals. Keep the current language and theme unless the user requests a different presentation.
 3. Capture API Keys with the actual key entries, statuses, quotas, and expiry dates. Mask the entire secret, including any visible prefix and suffix, in the final PNG. Apply the same check to the Dashboard auth header. Keep credentials and private identifying details out of the saved images.
 4. When direct window capture is unavailable, use the installed Desktop renderer with data from the running gateway. Follow [Capturing from the live gateway](references/live-gateway.md) for the data sources and isolated renderer setup. If a requested state cannot be recovered, report the specific limitation. Capture the real empty state whenever the current app has no entries.
