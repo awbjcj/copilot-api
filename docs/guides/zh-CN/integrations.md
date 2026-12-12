@@ -83,7 +83,7 @@ AI gateway 内部会把 OpenAI Responses `tool_search` 配置成 client-executed
 
 Claude Code 集成现在拆分为两个插件：
 
-- `agent-inject` 会在 `SubagentStart` 时注入 `__SUBAGENT_MARKER__...`，并支持可选的提示规则 hook。
+- `agent-inject` 提供可选的提示规则和旧版网关兼容功能。
 - `tool-search` 会注册用于 GPT Responses deferred tool loading 的 `tool_search` MCP bridge。
 
 - 本仓库中的 marketplace catalog：`.claude-plugin/marketplace.json`
@@ -109,12 +109,14 @@ Claude Code 集成现在拆分为两个插件：
 /plugin install tool-search@copilot-api-marketplace
 ```
 
-网关使用原生 `x-claude-code-session-id` 和 `x-claude-code-agent-id` 请求头判断归属：主、子代理共享根会话，子代理 affinity 由 session ID 与 agent ID 组合得到，类型统一为 `subagent`。Claude 原生 session 请求头也用于选择 Copilot Messages proxy 模式。现有插件及提示规则无需升级；旧 marker 仅作为普通提示词文本保留，不再控制归属。提供原生请求头的客户端可选安装 `agent-inject`。参见 [Claude Code 网关请求头文档](https://code.claude.com/docs/en/llm-gateway-protocol#request-headers)。
+网关使用原生 `x-claude-code-session-id` 和 `x-claude-code-agent-id` 请求头判断归属：主、子代理共享根会话，子代理 affinity 由 session ID 与 agent ID 组合得到，类型统一为 `subagent`。Claude 原生 session 请求头也用于选择 Copilot Messages proxy 模式。旧 marker 仅作为普通提示词文本保留，不再控制归属。提供原生请求头的客户端可选安装 `agent-inject`。参见 [Claude Code 网关请求头文档](https://code.claude.com/docs/en/llm-gateway-protocol#request-headers)。
 
-`agent-inject` 还会注册一个 `UserPromptSubmit` hook，并返回 `{"continue": true}`；同时它也可以通过环境变量注入 `SessionStart` reminder 规则：
+`agent-inject` 的所有选项默认均关闭。请在启动 Claude Code 前设置所需的环境变量。
 
-- `CLAUDE_PLUGIN_ENABLE_QUESTION_RULES=1` 会自动为 Claude Code 启用两条关于使用 `question` 工具的提醒。
-- `CLAUDE_PLUGIN_ENABLE_NO_BACKGROUND_AGENTS_RULE=1` 会启用关于避免在 agent hooks 中使用 `run_in_background: true` 的提醒。
+- `CLAUDE_PLUGIN_ENABLE_QUESTION_RULES=1` 要求 Claude Code 在 `AskUserQuestion` 可用时使用该工具提问。
+- `CLAUDE_PLUGIN_CONFIRM_COMPLETION=1` 会在完成任务或根据反馈修改后请用户确认。若要保留此前的提问和确认行为，请同时启用这两个选项。
+- `CLAUDE_PLUGIN_ENABLE_NO_BACKGROUND_AGENTS_RULE=1` 要求 Claude Code 在前台运行 Agent 工具。
+- `COPILOT_API_LEGACY_SUBAGENT_MARKER=1` 会恢复 `SubagentStart` 标记，供依赖提示词判断会话归属的旧版网关使用。
 
 `tool-search` 插件内置了 [GPT Tool Search](#gpt-tool-search) 一节描述的同一个 MCP bridge，因此安装该插件后，Claude Code 用户无需再手动配置 `tool_search` server。
 
@@ -141,7 +143,7 @@ cp plugin/opencode/agent-context.js ~/.config/opencode/plugins/
 **功能：**
 
 - 沿 `parentID` 逐层查到根会话，将 `x-root-session-id` 设置为根会话 ID，支持多层 subagent 和恢复的会话
-- v1 在子会话首条聊天消息前添加 marker system reminder（`__SUBAGENT_MARKER__...`），网关改用根会话与原生当前会话请求头识别子代理
+- v1 默认保留原始子会话消息。如需兼容旧版网关，启动 OpenCode 前设置 `COPILOT_API_LEGACY_SUBAGENT_MARKER=1` 即可在首条子会话消息前添加 `__SUBAGENT_MARKER__`
 - v2 使用原生的 `x-parent-session-id`，插件只处理根会话 ID，保留原生的子会话和会话 affinity 请求头
 
 v1 使用 `session.created`、`session.deleted`、`chat.message` 和 `chat.headers` 钩子；v2 使用 `session.hook("model.request", ...)` 修改请求头。原生的 `x-session-id` 保留为当前会话 ID。Messages 交互 ID、prompt cache key 和 OpenCode Go 缓存分组使用 trace 根会话，缺失时回退到 session affinity。Usage 使用当前 affinity，缺失时使用根会话。`metadata.user_id` 不再解析为会话信息，也不参与 proxy 模式选择。遇到父会话缺失、查询失败或循环引用时，保留已有请求头。

@@ -1,7 +1,7 @@
 {
   "name": "agent-inject",
-  "description": "Inject copilot-api rules and SubagentStart agent context",
-  "version": "1.5.1",
+  "description": "Enable optional Claude Code reminders and legacy subagent markers",
+  "version": "1.6.0",
   "author": {
     "name": "copilot-api maintainers"
   }

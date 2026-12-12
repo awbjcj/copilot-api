@@ -53,7 +53,8 @@ const getSessionInfo = (event) => {
 }
 
 export const AgentContextPlugin = async ({ client } = {}) => {
-  const markedSessions = new Set()
+  const markedSessions =
+    process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER === "1" ? new Set() : null
   const lookup = createSessionLookup(async (sessionID) => {
     const result = await client?.session.get({ path: { id: sessionID } })
     return result?.data
@@ -67,13 +68,13 @@ export const AgentContextPlugin = async ({ client } = {}) => {
       if (event.type === "session.created") {
         lookup.sessions.set(info.id, info)
       } else if (event.type === "session.deleted") {
-        markedSessions.delete(info.id)
+        markedSessions?.delete(info.id)
         lookup.sessions.delete(info.id)
       }
     },
     "chat.message": async (input, output) => {
       const { sessionID } = input
-      if (markedSessions.has(sessionID)) return
+      if (!markedSessions || markedSessions.has(sessionID)) return
       if (!output.message?.id || !output.message?.sessionID) {
         return
       }

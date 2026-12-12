@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "agent-inject",
-      "description": "Inject copilot-api rules and SubagentStart agent context",
+      "description": "Enable optional Claude Code reminders and legacy subagent markers",
       "source": "./plugin/claude/agent-inject"
     },
     {

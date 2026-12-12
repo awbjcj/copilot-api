@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 
 import * as agentContextModule from "../plugin/opencode/agent-context.js"
 
@@ -102,6 +102,29 @@ const createV2 = async (sessions: Map<string, SessionInfo>) => {
 }
 
 describe("OpenCode v1 subagent marker", () => {
+  const original = process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER
+  beforeEach(() => {
+    process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER = "1"
+  })
+  afterEach(() => {
+    if (original === undefined)
+      delete process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER
+    else process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER = original
+  })
+
+  test("keeps prompts intact and sets the root header by default", async () => {
+    delete process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER
+    const hooks = await pluginModule.default.server()
+    await sessionEvent(hooks, { id: "root" })
+    await sessionEvent(hooks, { id: "child", parentID: "root" })
+    const output = messageOutput()
+    await hooks["chat.message"]({ sessionID: "child" }, output)
+    expect(output).toEqual(messageOutput())
+    const headers: Record<string, string> = {}
+    await hooks["chat.headers"]({ sessionID: "child" }, { headers })
+    expect(headers["x-root-session-id"]).toBe("root")
+  })
+
   test("exposes a v1 server entrypoint and a v2 setup entrypoint", () => {
     expect(pluginModule.default.server).toBe(pluginModule.AgentContextPlugin)
     expect(pluginModule.default.id).toBe("copilot-api.agent-context")

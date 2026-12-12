@@ -6,28 +6,26 @@ async function readStdin() {
   return input.trim();
 }
 
-const rawInput = await readStdin();
-let hookInput = {};
-
-if (rawInput) {
+if (process.env.COPILOT_API_LEGACY_SUBAGENT_MARKER === "1") {
+  let input;
   try {
-    hookInput = JSON.parse(rawInput);
+    input = JSON.parse(await readStdin());
   } catch {
-    hookInput = {};
+    input = null;
   }
+
+  if (input?.session_id && input.agent_id) {
+    const marker = JSON.stringify({
+      session_id: input.session_id,
+      agent_id: input.agent_id,
+      agent_type: input.agent_type ?? null,
+    });
+    const hookSpecificOutput = {
+      hookEventName: "SubagentStart",
+      additionalContext: `__SUBAGENT_MARKER__${marker}`,
+    };
+    process.stdout.write(`${JSON.stringify({ hookSpecificOutput })}\n`);
+  }
+} else {
+  process.stdin.resume();
 }
-
-const marker = `__SUBAGENT_MARKER__${JSON.stringify({
-  session_id: hookInput.session_id ?? null,
-  agent_id: hookInput.agent_id ?? null,
-  agent_type: hookInput.agent_type ?? null,
-})}`;
-
-const payload = {
-  hookSpecificOutput: {
-    hookEventName: "SubagentStart",
-    additionalContext: marker,
-  },
-};
-
-process.stdout.write(`${JSON.stringify(payload)}\n`);
