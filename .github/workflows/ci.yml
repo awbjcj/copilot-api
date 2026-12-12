@@ -43,3 +43,6 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Build Electron app
+        run: bun run --cwd desktop build

@@ -9,20 +9,21 @@
     "electron"
   ],
   "scripts": {
-    "dev": "node scripts/ensure-electron.mjs && electron-vite dev",
-    "build": "electron-vite build",
+    "electron-vite": "node ./node_modules/electron-vite/bin/electron-vite.js",
+    "dev": "node scripts/ensure-electron.mjs && bun run electron-vite dev",
+    "build": "bun run electron-vite build",
     "build:web": "vite build --config vite.web.config.ts",
     "build:server": "bun run --cwd .. build:desktop",
     "test": "bun test --isolate tests",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "preview": "electron-vite preview",
+    "preview": "bun run electron-vite preview",
     "gen-icons": "rsvg-convert -w 1024 -h 1024 assets/tray-icon-colored.svg -o assets/icon.png",
     "lint": "eslint --cache .",
     "lint:fix": "eslint --cache --fix .",
-    "package": "bun run build:server && electron-vite build && electron-builder --publish never",
-    "package:mac": "bun run build:server && electron-vite build && electron-builder --mac --publish never",
-    "package:win": "bun run build:server && electron-vite build && electron-builder --win --publish never",
-    "package:linux": "bun run build:server && electron-vite build && electron-builder --linux --publish never"
+    "package": "bun run build:server && bun run build && electron-builder --publish never",
+    "package:mac": "bun run build:server && bun run build && electron-builder --mac --publish never",
+    "package:win": "bun run build:server && bun run build && electron-builder --win --publish never",
+    "package:linux": "bun run build:server && bun run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.4",
