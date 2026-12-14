@@ -21,6 +21,7 @@ export interface State {
 
   macMachineId?: string
   vsCodeSessionId?: string
+  agentHostSessionId?: string
   vsCodeDeviceId: string
 
   showToken: boolean

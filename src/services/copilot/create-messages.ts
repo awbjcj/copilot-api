@@ -124,15 +124,6 @@ export const createMessages = async (
 
     prepareForCompact(headers, options.compactType, runtime)
 
-    if (
-      requestContext.getStore()?.isClaudeCode
-      && !isOpencodeOauthApp(runtime)
-    ) {
-      headers["anthropic-version"] =
-        options.anthropicVersionHeader ?? "2023-06-01"
-      prepareMessageProxyHeaders(headers, runtime)
-    }
-
     // align with vscode copilot extension anthropic-beta
     const anthropicBeta = buildAnthropicBetaHeader(
       anthropicBetaHeader,
@@ -141,6 +132,14 @@ export const createMessages = async (
     )
     if (anthropicBeta) {
       headers["anthropic-beta"] = anthropicBeta
+    }
+
+    if (isOpencodeOauthApp(runtime)) {
+      headers["anthropic-version"] = "2023-06-01"
+    } else if (requestContext.getStore()?.isClaudeCode) {
+      headers["anthropic-version"] =
+        options.anthropicVersionHeader ?? "2023-06-01"
+      prepareMessageProxyHeaders(headers, runtime)
     }
 
     consola.log(`<-- model: ${payload.model}`)

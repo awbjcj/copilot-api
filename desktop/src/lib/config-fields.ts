@@ -27,6 +27,12 @@ export const configFields = [
     type: 'boolean',
   },
   {
+    id: 'responsesImageSoftLimit',
+    path: 'responsesImageSoftLimit',
+    section: 'general',
+    type: 'number',
+  },
+  {
     id: 'opencodeModelContextWindow',
     path: 'opencodeModelContextWindow',
     section: 'general',
@@ -45,6 +51,12 @@ export const configFields = [
     section: 'general',
     type: 'number',
     step: '0.01',
+  },
+  {
+    id: 'exchangeRates',
+    path: 'exchangeRates',
+    section: 'general',
+    type: 'json',
   },
   {
     id: 'tokenUsageRetentionDays',
