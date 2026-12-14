@@ -29,7 +29,7 @@ import type {
   DesktopSettings,
   ServerKeysConfigUpdate,
   XaiAuthInfo,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 type IpcHandler = (event: unknown, ...parameters: unknown[]) => unknown
 const handlers = new Map<string, IpcHandler>()
@@ -1745,7 +1745,22 @@ describe('IPC submodules: shared, server-usage and window-shell', () => {
     )
 
     await invoke('shell:open-url', 'https://example.com')
-    expect(openExternal).toHaveBeenCalledWith('https://example.com')
+    expect(openExternal).toHaveBeenCalledWith('https://example.com/')
+    openExternal.mockClear()
+
+    await expect(
+      invoke('shell:open-url', 'file:///etc/passwd'),
+    ).rejects.toThrow('Blocked disallowed external URL')
+    await expect(
+      invoke('shell:open-url', 'javascript:alert(1)'),
+    ).rejects.toThrow('Blocked disallowed external URL')
+    await expect(
+      invoke('shell:open-url', 'https://user:pass@example.com'),
+    ).rejects.toThrow('Blocked disallowed external URL')
+    await expect(invoke('shell:open-url', 123)).rejects.toThrow(
+      'Blocked disallowed external URL',
+    )
+    expect(openExternal).not.toHaveBeenCalled()
 
     ipcListeners.get('window:reload')?.()
     ipcListeners.get('window:minimize')?.()

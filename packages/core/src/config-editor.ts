@@ -191,12 +191,14 @@ export const appConfigSchema = z
     noEncryptedOutputModels: z.array(nonEmptyString).optional(),
     upstreamTransport: z
       .looseObject({
+        codexCatalogTimeoutMs: positiveInteger.optional(),
         headersTimeoutMs: positiveInteger.optional(),
         streamInactivityTimeoutMs: positiveInteger.optional(),
         websocketMaxBufferedBytes: positiveInteger.optional(),
         websocketMaxBufferedMessages: positiveInteger.optional(),
         websocketOpenTimeoutMs: positiveInteger.optional(),
         websocketPoolIdleTimeoutMs: positiveInteger.optional(),
+        zstdMaxOutputBytes: positiveInteger.optional(),
       })
       .optional(),
     anthropicApiKey: z.string().optional(),
@@ -294,12 +296,14 @@ function legacyField(path: Array<PropertyKey>): Array<string> | undefined {
   if (
     keys[0] === "upstreamTransport"
     && [
+      "codexCatalogTimeoutMs",
       "headersTimeoutMs",
       "streamInactivityTimeoutMs",
       "websocketMaxBufferedBytes",
       "websocketMaxBufferedMessages",
       "websocketOpenTimeoutMs",
       "websocketPoolIdleTimeoutMs",
+      "zstdMaxOutputBytes",
     ].includes(keys[1])
   ) {
     return keys.slice(0, 2)

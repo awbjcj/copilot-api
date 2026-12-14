@@ -121,6 +121,13 @@ export const configFields = [
     type: 'string',
   },
   {
+    id: 'codexCatalogTimeoutMs',
+    path: 'upstreamTransport.codexCatalogTimeoutMs',
+    section: 'transport',
+    type: 'number',
+    unit: 'ms',
+  },
+  {
     id: 'headersTimeoutMs',
     path: 'upstreamTransport.headersTimeoutMs',
     section: 'transport',
@@ -160,6 +167,13 @@ export const configFields = [
     path: 'upstreamTransport.websocketMaxBufferedMessages',
     section: 'transport',
     type: 'number',
+  },
+  {
+    id: 'zstdMaxOutputBytes',
+    path: 'upstreamTransport.zstdMaxOutputBytes',
+    section: 'transport',
+    type: 'number',
+    unit: 'bytes',
   },
 ] as const
 export type ConfigField = (typeof configFields)[number]

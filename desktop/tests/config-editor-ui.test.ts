@@ -11,7 +11,7 @@ import type {
   AppConfigUpdate,
   ProviderManagementConfig,
   ProviderModelOptions,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import {
   defaultConfig,
   type AppConfig,
@@ -868,9 +868,15 @@ describe('Desktop config editor', () => {
     expect(container.querySelector('#config-imageEditModel')).toBeNull()
     expect(button('Save configuration').disabled).toBe(false)
     await click('Upstream transport')
+    expect(field('codexCatalogTimeoutMs').value).toBe('4000')
+    await change(field('codexCatalogTimeoutMs'), '0')
+    expect(button('Save configuration').disabled).toBe(true)
+    await change(field('codexCatalogTimeoutMs'), '4500')
+    expect(button('Save configuration').disabled).toBe(false)
     await change(field('headersTimeoutMs'), '0')
     expect(button('Save configuration').disabled).toBe(true)
     await click('Reset group to defaults')
+    expect(field('codexCatalogTimeoutMs').value).toBe('4000')
     expect(field('headersTimeoutMs').value).toBe('300000')
   })
 

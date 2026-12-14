@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@jeffreycao/copilot-api",
-  "version": "2.10.20",
+  "version": "2.10.22",
   "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) — unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
   "keywords": [
     "ai-gateway",
@@ -58,8 +58,8 @@
     "pre-commit": "bunx lint-staged"
   },
   "lint-staged": {
-    "*": "bun run lint --fix",
-    "desktop/**/*": "eslint --config desktop/eslint.config.mjs --cache --fix"
+    "{*.{ts,tsx,js,mjs,cjs},!(desktop|plugin)/**/*.{ts,tsx,js,mjs,cjs}}": "bun run lint --fix",
+    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "eslint --config desktop/eslint.config.mjs --cache --cache-location desktop/.eslintcache --fix"
   },
   "overrides": {
     "@hono/node-server": "^1.19.15"
@@ -72,7 +72,6 @@
     "citty": "^0.1.6",
     "consola": "^3.4.2",
     "fetch-event-stream": "^0.1.5",
-    "fzstd": "^0.1.1",
     "gpt-tokenizer": "^3.0.1",
     "hono": "^4.13.11",
     "proxy-from-env": "^1.1.0",
