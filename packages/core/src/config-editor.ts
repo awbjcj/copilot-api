@@ -36,7 +36,7 @@ const pricingTier = z.looseObject({
   explicitCachedInput: z.number().nonnegative().optional(),
   maxInputTokens: positiveInteger.optional(),
 })
-const modelSchema = z.looseObject({
+const customModelFields = {
   temperature: z.number().optional(),
   topP: z.number().optional(),
   topK: z.number().optional(),
@@ -53,6 +53,38 @@ const modelSchema = z.looseObject({
     .enum(["anthropic", "openai-compatible", "openai-responses", "google"])
     .optional(),
   reasoningField: z.enum(["reasoning", "reasoning_content"]).optional(),
+}
+
+export const customModelSchema = z
+  .strictObject(customModelFields)
+  .refine(
+    (model) => Object.values(model).some((value) => value !== undefined),
+    "Set at least one model field.",
+  )
+
+const { extraBody: customModelExtraBody, ...customModelDetailFields } =
+  customModelFields
+
+export const customModelDetailsSchema = z.object(customModelDetailFields)
+
+function nullableFields<T extends Record<string, z.ZodType>>(fields: T) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, schema]) => [key, schema.nullable()]),
+  ) as { [K in keyof T]: z.ZodNullable<T[K]> }
+}
+
+export const customModelPatchSchema = z
+  .strictObject({
+    ...nullableFields(customModelDetailFields),
+    extraBody: customModelExtraBody,
+  })
+  .refine(
+    (model) => Object.values(model).some((value) => value !== undefined),
+    "Set at least one model field.",
+  )
+
+const modelSchema = z.looseObject({
+  ...customModelFields,
   pricing: pricingTier
     .extend({
       offPeak: pricingTier.optional(),
@@ -186,6 +218,7 @@ export const appConfigSchema = z
     useMessagesApi: z.boolean().optional(),
     useResponsesApiWebSocket: z.boolean().optional(),
     useCopilotChatImageUploads: z.boolean().optional(),
+    useCopilotResponsesImageUploads: z.boolean().optional(),
     responsesImageSoftLimit: positiveInteger.optional(),
     codexMultiAgentV1: z.boolean().optional(),
     noEncryptedOutputModels: z.array(nonEmptyString).optional(),

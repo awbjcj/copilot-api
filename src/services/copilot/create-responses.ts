@@ -29,6 +29,7 @@ import {
   type CompactType,
 } from "@copilot-api/runtime/http/compact"
 import {
+  getConfig,
   getUpstreamTransportConfig,
   isOutputEncryptedContentDisabled,
 } from "@copilot-api/runtime/config"
@@ -45,6 +46,14 @@ import {
   withRequestCopilotState,
   resolveRequestCopilotState,
 } from "~/services/copilot/account-runtime"
+import {
+  discardCopilotAttachments,
+  discardRejectedCopilotChatAttachments,
+  hasChangedCopilotAttachments,
+  isRejectedCopilotAttachmentError,
+  prepareCopilotResponsesAttachments,
+  type PreparedResponsesAttachments,
+} from "~/services/copilot/chat-attachments"
 import {
   getCopilotQuotaCredential,
   observeCopilotHttpQuota,
@@ -113,7 +122,10 @@ export const createResponses = async (
     allowCompactionHttpFallback,
   }: ResponsesRequestOptions,
 ): Promise<CreateResponsesReturn> => {
-  return await withRequestCopilotState(async (runtime) => {
+  return await withRequestCopilotState(async (selected) => {
+    // Snapshot mutable shared credentials across uploads. Personal grants are
+    // immutable and must retain their identity for retry and socket checks.
+    const runtime = selected.accountId ? selected : { ...selected }
     if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
     // Capture baseUrl alongside the auth headers so fallback never pairs an old
@@ -148,6 +160,27 @@ export const createResponses = async (
         max_output_tokens: COPILOT_RESPONSES_MIN_OUTPUT_TOKENS,
       }
     }
+
+    const transportConfig = getUpstreamTransportConfig()
+    const prepareAttachments = async () => {
+      if (runtime.accountId) await validateAttachmentGrant(runtime)
+      const prepared = await prepareCopilotResponsesAttachments(
+        upstreamPayload,
+        {
+          baseUrl,
+          runtime,
+          timeoutMs: transportConfig.headersTimeoutMs,
+          clientSignal,
+        },
+      )
+      if (runtime.accountId) await validateAttachmentGrant(runtime)
+      return prepared
+    }
+    const preparedAttachments =
+      vision && getConfig().useCopilotResponsesImageUploads === true ?
+        await prepareAttachments()
+      : undefined
+    const outgoingPayload = preparedAttachments?.payload ?? upstreamPayload
 
     consola.log(`<-- model: ${payload.model}`)
 
@@ -192,14 +225,34 @@ export const createResponses = async (
             validateWebSocketGrant(runtime, source)
           : source
       }
-      const source = createStream(upstreamPayload)
+      const createAttemptStream = (streamPayload: ResponsesPayload) => {
+        const source = createStream(streamPayload)
+        return isCompaction ?
+            retryRejectedInputItemState(
+              source,
+              () => {
+                const retryPayload = omitCopilotInputItemState(streamPayload)
+                return retryPayload && createStream(retryPayload)
+              },
+              clientSignal,
+            )
+          : source
+      }
+      const source = createAttemptStream(outgoingPayload)
       const stream =
-        isCompaction ?
-          retryRejectedInputItemState(
+        preparedAttachments ?
+          retryRejectedAttachmentStream(
             source,
-            () => {
-              const retryPayload = omitCopilotInputItemState(upstreamPayload)
-              return retryPayload && createStream(retryPayload)
+            preparedAttachments,
+            async () => {
+              if (!(await discardCopilotAttachments(preparedAttachments))) {
+                return undefined
+              }
+              const retried = await prepareAttachments()
+              if (!hasChangedCopilotAttachments(preparedAttachments, retried)) {
+                return undefined
+              }
+              return createAttemptStream(retried?.payload ?? upstreamPayload)
             },
             clientSignal,
           )
@@ -211,13 +264,31 @@ export const createResponses = async (
 
     return await createHttpResponses(
       baseUrl,
-      upstreamPayload,
+      outgoingPayload,
       headers,
       clientSignal,
       runtime,
-      isCompaction,
+      {
+        canRetryRejectedInputItems: isCompaction,
+        attachmentRetry:
+          preparedAttachments ?
+            {
+              originalPayload: upstreamPayload,
+              prepared: preparedAttachments,
+              reprepare: prepareAttachments,
+            }
+          : undefined,
+      },
     )
   })
+}
+
+async function validateAttachmentGrant(runtime: State): Promise<void> {
+  if ((await resolveRequestCopilotState()) !== runtime) {
+    throw new Error(
+      "The GitHub Copilot session changed during attachment upload",
+    )
+  }
 }
 
 async function* validateWebSocketGrant(
@@ -304,6 +375,75 @@ const warnRejectedInputItemStateRetry = () => {
   )
 }
 
+const warnRejectedAttachmentRetry = () => {
+  consola.warn(
+    "Copilot rejected cached Responses image attachment; retrying once",
+  )
+}
+
+const isRejectedAttachmentChunk = (chunk: ResponsesStreamChunk): boolean => {
+  if (chunk.event !== "error" && chunk.event !== "response.failed") return false
+  try {
+    const event = readResponsesStreamEvent(chunk)
+    if (event?.type === "error") {
+      return isRejectedCopilotAttachmentError(
+        `${event.error?.code ?? event.code ?? ""} ${event.error?.message ?? event.message ?? ""}`,
+      )
+    }
+    if (event?.type === "response.failed") {
+      return isRejectedCopilotAttachmentError(
+        `${event.response?.error?.code ?? ""} ${event.response?.error?.message ?? ""}`,
+      )
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "AbortError"
+
+const retryRejectedAttachmentStream = async function* (
+  source: ResponsesStream,
+  prepared: PreparedResponsesAttachments,
+  createRetry: () => Promise<ResponsesStream | undefined>,
+  clientSignal?: AbortSignal,
+): ResponsesStream {
+  let rejectedChunk: ResponsesStreamChunk | undefined
+  let first = true
+  for await (const chunk of source) {
+    if (first) {
+      first = false
+      if (!clientSignal?.aborted && isRejectedAttachmentChunk(chunk)) {
+        rejectedChunk = chunk
+        // Leaving the loop releases the failed socket before discarding and retrying.
+        break
+      }
+    } else if (isRejectedAttachmentChunk(chunk)) {
+      await discardCopilotAttachments(prepared)
+    }
+    yield chunk
+  }
+  if (!rejectedChunk) return
+
+  let retry: ResponsesStream | undefined
+  try {
+    retry = clientSignal?.aborted ? undefined : await createRetry()
+  } catch (error) {
+    if (clientSignal?.aborted || isAbortError(error)) return
+    consola.debug("Could not retry Copilot Responses attachments:", error)
+  }
+  if (clientSignal?.aborted) return
+  if (!retry) {
+    yield rejectedChunk
+    return
+  }
+
+  warnRejectedAttachmentRetry()
+  yield* retry
+}
+
 // Copilot reports the rejection as the first event, before any output.
 const retryRejectedInputItemState = async function* (
   source: ResponsesStream,
@@ -351,13 +491,22 @@ const omitUnsupportedCopilotInclude = (
   return upstreamPayload
 }
 
+interface HttpAttachmentRetryOptions {
+  originalPayload: ResponsesPayload
+  prepared: PreparedResponsesAttachments
+  reprepare: () => Promise<PreparedResponsesAttachments | undefined>
+}
+
 const createHttpResponses = async (
   baseUrl: string,
   payload: ResponsesPayload,
   headers: Record<string, string>,
   clientSignal: AbortSignal | undefined,
   runtime: State,
-  canRetryRejectedInputItems: boolean,
+  options: {
+    canRetryRejectedInputItems: boolean
+    attachmentRetry?: HttpAttachmentRetryOptions
+  },
 ): Promise<CreateResponsesReturn> => {
   const personalAccount = Boolean(runtime.accountId)
   const response = await fetchHttpResponses(
@@ -369,9 +518,33 @@ const createHttpResponses = async (
   )
   if (!response.ok) {
     if (!personalAccount) await observeCopilotHttpQuota(response, payload.model)
+    if (
+      options.attachmentRetry
+      && !clientSignal?.aborted
+      && (await discardRejectedCopilotChatAttachments(
+        response,
+        options.attachmentRetry.prepared,
+      ))
+    ) {
+      const retried = await options.attachmentRetry.reprepare()
+      if (
+        hasChangedCopilotAttachments(options.attachmentRetry.prepared, retried)
+      ) {
+        await response.body?.cancel().catch(() => {})
+        warnRejectedAttachmentRetry()
+        return await createHttpResponses(
+          baseUrl,
+          retried?.payload ?? options.attachmentRetry.originalPayload,
+          headers,
+          clientSignal,
+          runtime,
+          { canRetryRejectedInputItems: options.canRetryRejectedInputItems },
+        )
+      }
+    }
     const retryPayload =
       (
-        canRetryRejectedInputItems
+        options.canRetryRejectedInputItems
         && !clientSignal?.aborted
         && (await isRejectedInputItemResponse(response))
       ) ?
@@ -389,7 +562,7 @@ const createHttpResponses = async (
         headers,
         clientSignal,
         runtime,
-        false,
+        { canRetryRejectedInputItems: false },
       )
     }
     if (!personalAccount) consola.error("Failed to create responses", response)

@@ -34,6 +34,7 @@ Most settings can keep their defaults. Change only the fields you need. A provid
     "useMessagesApi": true,
     "useResponsesApiWebSocket": true,
     "useCopilotChatImageUploads": false,
+    "useCopilotResponsesImageUploads": false,
     "responsesImageSoftLimit": 45,
     "codexMultiAgentV1": false,
     "noEncryptedOutputModels": [],
@@ -168,13 +169,15 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 - **`useCopilotChatImageUploads`** defaults to `false`. Enable **Upload Copilot chat images** in the desktop app under **Advanced configuration → Request settings** to upload supported Base64 images (up to 15 MiB decoded per image) from the latest user message to GitHub for Copilot Chat Completions, regardless of request size. Successful uploads are sent as attachment URLs. Supports GitHub.com Copilot hosts (including OpenCode OAuth mode) and dedicated `.ghe.com` tenants (`uploads.<tenant>.ghe.com`) when signed in with a GitHub OAuth token (`gho_*`); legacy GitHub App tokens (`ghu_*`) fall back to inline images until re-authenticated, and custom upstreams or non-`.ghe.com` enterprise hosts still send images inline.
 
+- **`useCopilotResponsesImageUploads`** defaults to `false`. Enable **Upload Copilot Responses images** in the desktop app under **Advanced configuration → Request settings** to upload supported Base64 images (up to 15 MiB decoded per image) in messages and tool outputs (`function_call_output` / `custom_tool_call_output`) to GitHub for Copilot Responses requests and reuse cached attachment URLs across turns and WebSocket reconnects. Uses the same GitHub OAuth token (`gho_*`), host support, SQLite attachment cache, and inline fallback rules as `useCopilotChatImageUploads`.
+
 - **`responsesImageSoftLimit`** Positive integer, default `45`. The gateway rejects ordinary GitHub Copilot Responses requests when the input image count reaches this value, including earlier turns and tool outputs. Set it to `52` to allow up to 51 images locally. Requests ending in `compaction_trigger` are exempt. Upstream limits still apply.
 
 - **useResponsesApiWebSocket:** When `true`, Copilot Responses requests use WebSocket for models that advertise `ws:/responses`; models that advertise only `/responses` use HTTP. Streamed Responses requests for the built-in `codex` provider use WebSocket whenever this setting is enabled, while non-streaming Codex requests always use HTTP. Set this to `false` to make Copilot use HTTP `/responses` where the selected model advertises it and to send streamed Codex Responses requests over HTTP. A Copilot request ending in `compaction_trigger` can fall back to HTTP before any WebSocket message is sent if the prepared message exceeds 16 MiB, the model supports HTTP, and the full body is at most 32 MiB. Defaults to `true`. If a proxy, VPN, or network blocks or destabilizes WebSocket traffic, disable this setting or switch networks.
 
 - **`upstreamTransport.codexCatalogTimeoutMs`** limits how long the gateway waits for the upstream Codex model catalog. On timeout, it uses a matching cached catalog or the bundled catalog. Keep this below the client's 5000 ms deadline to allow time to return the result.
 
-- **upstreamTransport:** Positive integer lifecycle, buffering, and decompression limits for the upstream chat completions, responses, and messages transports. Invalid, zero, or negative values fall back to the defaults shown above. `headersTimeoutMs` covers connection setup through receipt of HTTP response headers; it is not a total generation deadline. `streamInactivityTimeoutMs` is reset by every HTTP body chunk or WebSocket message, allowing long generations to continue while they remain active. `websocketOpenTimeoutMs` limits the WebSocket handshake, while `websocketPoolIdleTimeoutMs` controls only completed, reusable pooled sockets. The byte and message limits bound queued WebSocket events; exceeding either limit fails that stream and invalidates its socket rather than dropping or reordering events. `zstdMaxOutputBytes` caps the decompressed size (in bytes, default `67108864` / 64 MiB) accepted for `Content-Encoding: zstd` `/responses` requests; payloads exceeding it are rejected with HTTP `400`.
+- **upstreamTransport:** Positive integer lifecycle, buffering, and decompression limits for the upstream chat completions, responses, and messages transports. Invalid, zero, or negative values fall back to the defaults shown above. `headersTimeoutMs` covers connection setup through receipt of HTTP response headers; it is not a total generation deadline. `streamInactivityTimeoutMs` is reset by every HTTP body chunk or WebSocket message, allowing long generations to continue while they remain active. `websocketOpenTimeoutMs` limits the WebSocket handshake, while `websocketPoolIdleTimeoutMs` controls only completed, reusable pooled sockets. Pooled sockets are also retired after 55 minutes, because Responses WebSocket servers close connections at 60 minutes; the next request opens a new connection. The byte and message limits bound queued WebSocket events; exceeding either limit fails that stream and invalidates its socket rather than dropping or reordering events. `zstdMaxOutputBytes` caps the decompressed size (in bytes, default `67108864` / 64 MiB) accepted for `Content-Encoding: zstd` `/responses` requests; payloads exceeding it are rejected with HTTP `400`.
 
   On upgrade, a `websocketPoolIdleTimeoutMs` value already saved in `config.json` takes priority. If your config contains the old default of `60000`, set it to `270000` to keep idle connections for up to 4 minutes 30 seconds.
 
@@ -198,6 +201,10 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 **Provider management:** Open the Providers tab before Advanced Config to enable/disable configured providers and edit the **Models shown in Coding Agent** selections, including while the service is stopped. The authorization screen also provides a management button. CLI commands are `copilot-api provider enable <name>` and `copilot-api provider disable <name>`; both support `--api-home`. The `enabled` switch controls provider routing for all clients; `agentsModels` filters Codex, Claude Code, DeepSeek, and OpenCode discovery with the image-model rules described above. Disabling preserves credentials and model settings. The builtin GitHub Copilot provider uses `providers["github-copilot"]` as a control entry for `enabled`, `agentsModels`, and `accountStrategy`. It needs no URL, API key, or type. Missing entries preserve the legacy enabled behavior and existing GitHub authentication. Use `copilot-api provider disable github-copilot` or `copilot-api provider enable github-copilot`, then restart the gateway. Disabling skips Copilot startup and hides its models from every client; requests to Copilot are rejected while other enabled providers continue to work.
 
+**Add a custom model:** In Desktop or Web Console, choose **Providers → Models & routing → Add custom model**. For DashScope, DeepSeek, Kimi, OpenRouter, xAI and custom providers linked to models.dev, enter the upstream ID without the gateway prefix and at least one model field. Pricing is optional where supported. Choose **Add to draft**, then **Save**. A model can appear before models.dev lists it. Only the fields you enter override existing settings. In Selected models mode, also select the new ID to show it to coding agents.
+
+**Providers → Custom models** lists local model settings, not price-only overrides. Edit a model to clear individual overrides; saved `extraBody` values stay hidden and new keys merge at the top level. Removing a model also removes its local price, not the upstream model. Review the selection and choose **Save** to apply changes.
+
 ![Provider management](../../screenshots/provider-management.png)
 
 After editing the file manually, restart the server or call `/admin/config/reload`. Desktop's **Save and apply** refreshes a running service; saves while stopped take effect at the next start.
@@ -212,6 +219,18 @@ V1 uses plain-text task/message arguments and can improve compatibility with ups
 After applying the gateway configuration, refresh the remote model catalog (or regenerate your local `model_catalog.json`) and start a **new Codex session**. Once Codex selects a session's Multi-Agent version, later catalog refreshes do not switch it. Resuming prioritizes the recorded session version. This setting does not convert existing encrypted history or repair encrypted arguments already stored in an old session.
 
 Explicit Codex CLI feature overrides may take precedence over both the recorded session version and model catalog metadata.
+
+If you use different models for the parent and its subagents in V1, consider adding the following guidance to `AGENTS.md` to avoid [unexpected model changes on resume](https://github.com/openai/codex/issues/36433).
+
+```markdown
+# Subagent Model Preservation
+
+- Keep completed subagents open if follow-up work is expected.
+- Use `send_input` to continue work with existing subagents.
+- Avoid `resume_agent` for closed subagents, as it may silently inherit the parent agent's model and reasoning effort.
+- If a subagent has been closed, use `spawn_agent` with its original model and reasoning effort explicitly specified.
+- Close subagents when no further work is expected.
+```
 
 ### Desktop configuration editor
 

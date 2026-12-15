@@ -11,6 +11,10 @@ import { createResponsesWebSocketInterruption } from "~/services/responses-webso
 export type { PooledWebSocketConnection }
 
 export const DEFAULT_MAX_POOLED_IDLE_WEBSOCKETS = 64
+// Responses WebSocket servers end connections after 60 minutes. A request
+// sent on an older socket fails with "connection limit reached", so pooled
+// sockets are retired with a margin for responses still in flight.
+export const MAX_POOLED_WEBSOCKET_AGE_MS = 55 * 60 * 1000
 
 export interface PooledWebSocketRequest<TPayload> {
   headers: Record<string, string>
@@ -68,6 +72,7 @@ interface PooledWebSocketEntry {
   id: string
   closed: boolean
   abortOpen?: AbortController
+  createdAt: number
   interruption?: ReturnType<typeof createResponsesWebSocketInterruption>
   idleMessageListener: WebSocketMessageListener | null
   idleTimer: ReturnType<typeof setTimeout> | null
@@ -232,7 +237,7 @@ const runPooledWebSocketRequest = async function* <
     (
       getPooledWebSocketActiveRequestCount(poolKey) === 0
       && previousEntry
-      && !previousEntry.closed
+      && isReusablePooledWebSocketEntry(previousEntry)
     ) ?
       previousEntry
     : undefined
@@ -374,11 +379,12 @@ const getPooledWebSocketRequestTarget = <TPayload, TChunk>(
   }
 
   const existing = websocketPool.get(request.poolKey)
-  if (existing && !existing.closed) {
+  if (existing && isReusablePooledWebSocketEntry(existing)) {
     consola.debug("websocket from pool")
     clearPooledWebSocketIdleState(existing)
     return { entry: existing, pooled: true }
   }
+  if (existing) removePooledWebSocketEntry(request.poolKey, existing)
 
   const entry = createPooledWebSocketEntry(request, options)
   ensurePoolCleanupRegistered()
@@ -407,6 +413,7 @@ const createPooledWebSocketEntry = <TPayload, TChunk>(
     id: randomUUID(),
     closed: false,
     abortOpen,
+    createdAt: Date.now(),
     idleMessageListener: null,
     idleTimer: null,
     maxIdleConnections: normalizeMaxIdleConnections(options.maxIdleConnections),
@@ -510,6 +517,7 @@ const schedulePooledWebSocketIdleClose = (
     entry.maxIdleConnections === 0
     || !websocket
     || websocket.readyState !== WebSocket.OPEN
+    || !isReusablePooledWebSocketEntry(entry)
   ) {
     removePooledWebSocketEntry(poolKey, entry)
     return
@@ -591,6 +599,9 @@ export const getResponsesWebSocketPoolDiagnostics = (): {
     totalPooledRequests,
   }
 }
+
+const isReusablePooledWebSocketEntry = (entry: PooledWebSocketEntry): boolean =>
+  !entry.closed && Date.now() - entry.createdAt < MAX_POOLED_WEBSOCKET_AGE_MS
 
 const clearPooledWebSocketIdleState = (entry: PooledWebSocketEntry): void => {
   if (entry.idleTimer) {

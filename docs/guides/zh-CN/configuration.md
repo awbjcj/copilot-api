@@ -36,6 +36,7 @@
     "useMessagesApi": true,
     "useResponsesApiWebSocket": true,
     "useCopilotChatImageUploads": false,
+    "useCopilotResponsesImageUploads": false,
     "responsesImageSoftLimit": 45,
     "codexMultiAgentV1": false,
     "noEncryptedOutputModels": [],
@@ -184,6 +185,8 @@
 
 - **`useCopilotChatImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot 图片附件上传** 后，不论请求大小，GitHub Copilot Chat Completions 都会尝试将最后一条用户消息中受支持的 Base64 图片（单图解码后不超过 15 MiB）上传到 GitHub，成功后以附件链接发送。支持 GitHub.com Copilot 节点（含 OpenCode OAuth 模式）及专用 `.ghe.com` 租户（`uploads.<tenant>.ghe.com`），需使用 GitHub OAuth token（`gho_*`）；旧版 GitHub App token（`ghu_*`）在重新登录前会自动回退内联图片，自定义上游和非 `.ghe.com` 自建企业域名仍使用内联图片。
 
+- **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 请求会尝试将消息和工具输出（`function_call_output` / `custom_tool_call_output`）中受支持的 Base64 图片（单图解码后不超过 15 MiB）上传到 GitHub，并在后续轮次和 WebSocket 重连重放时复用缓存的附件链接。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、SQLite 附件缓存与内联回退规则。
+
 - **`responsesImageSoftLimit`** 正整数，默认为 `45`。GitHub Copilot Responses 普通请求的输入图片总数达到该值时，网关会在本地拦截，计入历史消息和工具输出中的图片。设为 `52` 时本地最多放行 51 张。以 `compaction_trigger` 结尾的请求除外，上游限制仍然生效。
 
 - **useResponsesApiWebSocket：** 当为 `true` 时，Copilot Responses 请求会对声明了 `ws:/responses` 的模型使用 WebSocket；仅声明 `/responses` 的模型使用 HTTP。内置 `codex` provider 的流式 Responses 请求只要启用了该配置就会使用 WebSocket，非流式 Codex 请求始终使用 HTTP。设为 `false` 后，Copilot 会在所选模型声明了 `/responses` 时使用 HTTP，Codex 的流式 Responses 请求也会改走 HTTP。Copilot 请求以 `compaction_trigger` 结尾、待发送的 WebSocket 消息超过 16 MiB、模型支持 HTTP 且全量请求体不超过 32 MiB 时，可在发送 WebSocket 消息前改走 HTTP。默认值为 `true`。如果代理、VPN 或网络会阻断或干扰 WebSocket 流量，请关闭该配置或切换网络。
@@ -202,6 +205,8 @@
   | `zstdMaxOutputBytes` | `Content-Encoding: zstd` 的 `/responses` 请求解压后的最大字节数（默认 `67108864`，即 64 MiB）；超出后返回 HTTP `400`。 |
 
   缓冲区超过任一上限时，会结束当前请求并关闭该连接，不会丢弃部分消息后继续使用。
+
+  Responses WebSocket 服务端会在连接建立 60 分钟后将其关闭，因此网关在连接池中的连接满 55 分钟后不再复用，下一个请求会建立新连接。
 
   升级后，`config.json` 中已保存的 `websocketPoolIdleTimeoutMs` 优先生效。旧配置中的 `60000` 可改为 `270000` 毫秒，将空闲超时设为 4 分 30 秒。
 
@@ -225,6 +230,10 @@
 
 **Provider 管理：** 桌面端“高级配置”前的“Provider 管理”标签页可启停已配置的 provider、编辑“Coding Agent 展示模型”名单，服务停止时也可使用；授权页也保留管理入口。CLI 命令为 `copilot-api provider enable <name>` 和 `copilot-api provider disable <name>`，支持 `--api-home`。`enabled` 控制所有客户端的 Provider 路由，`agentsModels` 按上述图片模型规则筛选 Codex、Claude Code、DeepSeek 和 OpenCode 的发现列表。停用保留凭据和模型配置；Copilot 继续使用独立授权方式。
 
+**添加自定义模型：** 在桌面端或 Web 控制台的 Provider 管理页面，打开“模型与策略”并选择“添加自定义模型”。DashScope、DeepSeek、Kimi、OpenRouter、xAI 及绑定 models.dev 的自定义 Provider 可填写不带网关前缀的上游模型 ID，并至少设置一项模型参数。支持自定义定价时也可选填价格。点击“添加到草稿”，再点击顶部“保存”。无需等待 models.dev 收录，只有已填写的字段会覆盖现有设置。若使用指定模型模式，还需勾选新模型才能向编程助手展示。
+
+在 **Provider 管理 → 自定义模型** 中可编辑或移除本地模型设置，只有价格覆盖的条目不在此列。编辑时可清空单项覆盖，已有 `extraBody` 内容不会回显，新键按顶层合并。移除会一并删除本地自定义价格，不影响上游模型。确认勾选状态后，点击顶部“保存”生效。
+
 ![Provider 管理界面](../../screenshots/provider-management.png)
 
 手动修改文件后，请重启服务，或调用 `/admin/config/reload` 使配置生效。桌面端使用“保存并应用”时会自动刷新，服务停止时保存则在下次启动生效。
@@ -241,6 +250,18 @@ V1 使用明文任务和消息参数，可改善不支持加密多 Agent 消息�
 应用网关配置后，刷新远程模型目录（如果使用本地 `model_catalog.json`，请重新生成），然后**新建 Codex 会话**。Codex 一旦确定会话的多 Agent 版本，后续刷新目录不会切换该版本。恢复旧会话时优先使用历史中记录的版本。此开关不会转换已有加密历史，也不能修复旧会话中已经保存的加密参数。
 
 Codex CLI 显式 feature 配置可能优先于已记录的会话版本和模型目录元数据。
+
+在 V1 中，如果主 Agent 和子 Agent 使用不同模型，建议将以下内容添加到 `AGENTS.md`，避免[恢复已关闭的子 Agent 时模型发生变化](https://github.com/openai/codex/issues/36433)。
+
+```markdown
+# Subagent Model Preservation
+
+- Keep completed subagents open if follow-up work is expected.
+- Use `send_input` to continue work with existing subagents.
+- Avoid `resume_agent` for closed subagents, as it may silently inherit the parent agent's model and reasoning effort.
+- If a subagent has been closed, use `spawn_agent` with its original model and reasoning effort explicitly specified.
+- Close subagents when no further work is expected.
+```
 
 ### 桌面端配置编辑器
 

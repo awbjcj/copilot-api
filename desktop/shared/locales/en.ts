@@ -377,6 +377,62 @@ const en = {
     tabModels: 'Models & routing',
     tabPricing: 'Pricing',
   },
+  customModel: {
+    tab: 'Custom models',
+    edit: 'Edit custom model',
+    editHint:
+      'Clear a field to inherit its default. To delete all local settings and pricing, use Remove.',
+    removeToClear: 'To clear all model settings, use Remove.',
+    saveRemovalFirst: 'Save the pending removal before adding this ID again.',
+    remove: 'Remove',
+    empty:
+      'No local model settings. Price-only overrides appear under Pricing.',
+    listed: 'Also in models.dev',
+    missing: 'Local only',
+    unknown: 'Catalog unavailable',
+    newDraft: 'New draft',
+    removeBody:
+      'Saving will remove all local settings for this model, including its custom price. The upstream model is not affected.',
+    listedHint:
+      'This ID is in models.dev. Its catalog defaults and existing selection will remain.',
+    missingHint:
+      'This ID is not in the current catalog. Keeping it selected can still show it in coding agents.',
+    unknownHint:
+      'Catalog membership could not be verified. Your selection will be kept unless you change it below.',
+    deselect: 'Also remove this ID from Selected models',
+    discardBody:
+      'Discard this new model and its draft price? Saved settings will not change.',
+    tabHint:
+      'Only local model settings are shown. Changes take effect after Save.',
+    add: 'Add custom model',
+    apply: 'Add to draft',
+    basic: 'Basic',
+    advanced: 'Advanced',
+    contextWindow: 'Context window',
+    maxOutputTokens: 'Max output tokens',
+    inputModalities: 'Input modalities',
+    reasoningEfforts: 'Reasoning efforts',
+    type: 'Protocol',
+    defaultReasoningEffort: 'Default reasoning effort',
+    reasoningField: 'Reasoning field',
+    temperature: 'Temperature',
+    topP: 'Top P',
+    topK: 'Top K',
+    contextCache: 'Context cache',
+    supportPdf: 'PDF support',
+    toolContentSupportType: 'Tool content types',
+    extraBody: 'Extra body (JSON)',
+    bodyHint:
+      'Existing values are not shown. Matching top-level keys will be replaced.',
+    inherit: 'Inherit',
+    hint: 'Enter an upstream model ID without the provider prefix. Only filled fields override existing settings. Agent visibility stays unchanged.',
+    invalidId: 'Enter a valid model ID without the provider prefix.',
+    invalidBody: 'Extra body must be a JSON object.',
+    invalidFields:
+      'Check the model fields. Token limits must be positive integers.',
+    missingFields: 'Set at least one basic or advanced model field.',
+    invalidEffort: 'Choose a default from the selected reasoning efforts.',
+  },
   providerPricing: {
     loading: 'Loading pricing…',
     loadError: 'Could not load provider pricing.',
@@ -947,7 +1003,12 @@ const en = {
       useCopilotChatImageUploads: {
         label: 'Upload Copilot chat images',
         description:
-          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests, regardless of request size.',
+          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests.',
+      },
+      useCopilotResponsesImageUploads: {
+        label: 'Upload Copilot Responses images',
+        description:
+          'Upload Base64 images in messages and tool outputs to GitHub and reuse their attachment links in supported Copilot Responses requests.',
       },
       responsesImageSoftLimit: {
         label: 'Copilot Responses image threshold',
