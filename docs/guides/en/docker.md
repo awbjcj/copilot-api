@@ -6,6 +6,28 @@
 
 The supplied Compose file uses the current published `ghcr.io/caozhiyuan/copilot-api:latest` image. No local image build is required. It stores gateway state in `/data` and runs the server as the non-root `bun` user.
 
+For a release that publishes a native image, set `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native` in your `.env`. To pin a release, use its published `v<version>-native` tag.
+
+## Cluster edition
+
+Only the `-native-cluster` Docker image supports shared PostgreSQL and Redis backends. Use `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v<version>-native-cluster` (or `latest-native-cluster`); the release workflow publishes this variant for Linux amd64 and arm64. To build the same image locally, run `docker build --target native-cluster -t copilot-api:native-cluster .` and set `COPILOT_API_IMAGE=copilot-api:native-cluster`. Set only the backend variables you use; see [multi-instance setup](multi-instance.md) for database provisioning and migration.
+
+For a host-run binary, use `bun run build:native:cluster` from a matching checkout; the output is `dist-native/copilot-api-native-cluster` (with `.exe` on Windows). If upgrading an experimental cluster that used the regular image or binary, switch artifacts **before restarting**, preserving your keys and data and using the [cluster settings](multi-instance.md#shared-services). npm, Desktop, regular Docker images and `bun run build:native` omit the cluster adapters and the PostgreSQL/ioredis drivers. They reject cluster settings rather than starting against local state. Migration tools still run from a matching source checkout.
+
+### Use a locally built native image
+
+In your `.env`, set `COPILOT_API_IMAGE=copilot-api:native`. From the repository root, run the commands below instead of the published-image quick start. Replace `YOUR_GATEWAY_API_KEY` with a strong key. Skip the login command if you already supply a GitHub token.
+
+```sh
+docker build --target native -t copilot-api:native .
+mkdir -p copilot-data
+docker compose run --pull never --rm copilot-api --auth keys --add YOUR_GATEWAY_API_KEY
+docker compose run --pull never --rm copilot-api --auth login
+docker compose up -d --pull never
+```
+
+Do not run `docker compose pull` for a local image.
+
 ### Quick start with Docker Compose
 
 Run these commands from the repository root. Replace `YOUR_GATEWAY_API_KEY` with a strong key for clients connecting to this gateway:
@@ -56,3 +78,13 @@ Use a gateway build that supports personal account authorization. Keep the Compo
 - Set `COPILOT_API_OAUTH_APP=opencode` if your tenant uses the OpenCode OAuth app. Leave it empty to use the Copilot Chat app.
 
 The gateway can start in personal account mode without a shared GitHub token. Use `GET /admin/copilot-accounts/health` with the admin bearer credential to confirm that account authorization is configured before enabling it in VSDA. Gateway SQLite stores encrypted OAuth grants and hashes of the minted user keys. Re-authorize linked accounts after replacing the credential encryption key, and rotate the gateway admin secret and its VSDA counterpart together.
+
+### One HTTPS endpoint for multiple gateways
+
+For the order of provisioning, SQLite migration, and validation on two replicas, see [Deploy two gateway replicas](multi-instance.md).
+
+The optional [NGINX OSS example](../../examples/nginx-client-affinity.conf) is a standalone `nginx.conf` for two same-host gateway processes. It listens on loopback port 4141, targets loopback ports 4142 and 4143, and keeps the same Client API Key on the same replica while the pool is stable. Mount it at `/etc/nginx/nginx.conf` with Docker host networking on Linux/WSL and run `nginx -t` before starting or reloading. For separate hosts, set the upstreams to their private addresses and ports. This listener also serves the Console and admin API; keep it private. Use a separate HTTPS ingress restricted to inference routes for public access. Never publish the backend gateway, PostgreSQL or Redis ports.
+
+- Configure the same active Client API Keys on every replica (see [shared configuration](postgres-config.md)). NGINX rejects a missing key; **the gateway still authenticates every request**. Use one nonempty, single-token key in a header: `x-api-key` takes priority over `x-goog-api-key`, then `Authorization: Bearer`. Don't send credentials in a URL or log authorization headers or the hash input.
+- Only the listed inference and model paths are proxied. The Console, admin API, health endpoints, and provider-prefixed routes aren't exposed. Add individual public routes only if a client needs them. SSE response buffering is off; upgrade forwarding doesn't enable WebSocket support on a gateway that lacks it. The 32 MiB HTTP body limit is a proxy setting, not an increase in provider or WebSocket limits.
+- This selects a **gateway replica, not an OAuth account**. One heavily used key stays on one replica. A pool change or failure can remap a key. NGINX does not migrate a live WebSocket, transfer a gateway's upstream pool, or replay a failed generation. Reconnect as a new request; if continuation state was lost, restart from client-held context. Validate shared credentials and refresh for each OAuth provider before sending it traffic; don't share a writable credential directory.

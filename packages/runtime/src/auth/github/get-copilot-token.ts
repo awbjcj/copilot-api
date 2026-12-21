@@ -1,8 +1,12 @@
 import consola from "consola"
 
+import type { GetCopilotTokenResponse } from "@copilot-api/core/types/oauth"
+
 import { getGitHubApiBaseUrl, githubHeaders } from "../../providers/api-config"
 import { CopilotUpstreamError } from "../../http/http-error"
 import { state, type State } from "../../state"
+
+export type { GetCopilotTokenResponse } from "@copilot-api/core/types/oauth"
 
 const COPILOT_TOKEN_REQUEST_TIMEOUT_MS = 15_000
 
@@ -11,6 +15,7 @@ export interface GetCopilotTokenOptions {
   signal?: AbortSignal
   timeoutMs?: number
   runtime?: State
+  omitErrorBodyLog?: boolean
 }
 
 export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
@@ -36,30 +41,13 @@ export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
   )
 
   if (!response.ok) {
-    if (!runtime.enterpriseDomain) {
-      consola.error(
-        "Failed to get Copilot token response body",
-        await response.clone().text(),
-      )
+    if (!runtime.enterpriseDomain && !options.omitErrorBodyLog) {
+      const errorText = await response.clone().text()
+      consola.error("Failed to get Copilot token response body", errorText)
     }
 
     throw new CopilotUpstreamError("Failed to get Copilot token", response)
   }
 
   return (await response.json()) as GetCopilotTokenResponse
-}
-
-// Trimmed for the sake of simplicity
-export interface GetCopilotTokenResponse {
-  expires_at: number
-  refresh_in: number
-  token: string
-  // Per-SKU isolated endpoints returned by the token exchange. This is the
-  // authoritative routing source for the issued token; `/copilot_internal/user`
-  // may advertise a different segmented host (e.g. business vs enterprise).
-  endpoints?: {
-    api?: string
-    proxy?: string
-    telemetry?: string
-  }
 }

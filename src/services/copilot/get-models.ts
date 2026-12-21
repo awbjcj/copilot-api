@@ -12,9 +12,10 @@ import type { ModelsResponse } from "@copilot-api/core/types/models"
 export const getModels = async (
   runtime: State = state,
   signal?: AbortSignal,
+  redactError = false,
 ) => {
   const url = `${copilotBaseUrl(runtime)}/models`
-  consola.info(`Fetching models from ${url}`)
+  if (!redactError) consola.info(`Fetching models from ${url}`)
   const response = await fetch(url, {
     headers: copilotModelsHeaders(runtime),
     redirect: runtime.accountId ? "error" : undefined,
@@ -23,6 +24,7 @@ export const getModels = async (
   })
 
   if (!response.ok) {
+    if (redactError) throw new Error("GitHub Copilot models request failed.")
     if (!runtime.accountId) {
       consola.error(
         "Failed to get models response body",

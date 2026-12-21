@@ -13,6 +13,8 @@ import bumpConfig, {
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const TESTS_ROOT = join(REPO_ROOT, "tests")
+const CLUSTER_ROOT = join(REPO_ROOT, "packages/cluster/src")
+const CLUSTER_TESTS_ROOT = join(REPO_ROOT, "packages/cluster/tests")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
 const CORE_TESTS_ROOT = join(REPO_ROOT, "packages/core/tests")
 const RUNTIME_ROOT = join(REPO_ROOT, "packages/runtime/src")
@@ -180,6 +182,8 @@ function findCoreImportViolations(
       isBuiltin(specifier)
       || specifier.startsWith("node:")
       || specifier.startsWith("~/")
+      || specifier === "@copilot-api/cluster"
+      || specifier.startsWith("@copilot-api/cluster/")
       || specifier === "@copilot-api/runtime"
       || specifier.startsWith("@copilot-api/runtime/")
     ) {
@@ -203,6 +207,76 @@ describe("architecture boundaries", () => {
 
   test("src has no circular dependencies", () => {
     expect(findStronglyConnectedComponents(srcGraph)).toEqual([])
+  })
+
+  test("services never import HTTP routes", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (!from.startsWith("src/services/")) continue
+      for (const to of deps) {
+        if (to.startsWith("src/routes/")) violations.push(`${from} -> ${to}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("execution stays independent of Hono and other routes cannot call the Messages handler", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (from.startsWith("src/services/execution/")) {
+        const content = readFileSync(join(REPO_ROOT, from), "utf8")
+        for (const specifier of extractImportSpecifiers(content)) {
+          if (specifier === "hono" || specifier.startsWith("hono/")) {
+            violations.push(`${from} -> ${specifier}`)
+          }
+        }
+      }
+      if (
+        !from.startsWith("src/routes/messages/")
+        && deps.has("src/routes/messages/handler.ts")
+      ) {
+        violations.push(`${from} -> src/routes/messages/handler.ts`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("protocols only import conversion helpers, contracts and constants", () => {
+    const helpers = new Set([
+      "src/lib/catalog/provider-model.ts",
+      "src/lib/cli/tool-search.ts",
+      "src/lib/http/protocol-errors.ts",
+    ])
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (!from.startsWith("src/protocols/")) continue
+      for (const to of deps) {
+        if (
+          !to.startsWith("src/protocols/")
+          && !to.startsWith("src/lib/types/")
+          && !helpers.has(to)
+        ) {
+          violations.push(`${from} -> ${to}`)
+        }
+      }
+      for (const specifier of extractImportSpecifiers(
+        readFileSync(join(REPO_ROOT, from), "utf8"),
+      )) {
+        if (
+          specifier.startsWith(".")
+          || specifier.startsWith("~/")
+          || specifier.startsWith("@copilot-api/core/types/")
+          || [
+            "@copilot-api/runtime/http/compact",
+            "node:crypto",
+            "consola",
+          ].includes(specifier)
+        )
+          continue
+        violations.push(`${from} -> ${specifier}`)
+      }
+    }
+    expect(violations).toEqual([])
   })
 
   test("src/lib/types only imports internal modules from src/lib/types", () => {
@@ -291,6 +365,30 @@ describe("architecture boundaries", () => {
     ])
   })
 
+  test("cluster adapters depend on shared contracts, not on their hosts", () => {
+    expect(
+      findStronglyConnectedComponents(buildImportGraph(CLUSTER_ROOT)),
+    ).toEqual([])
+    const violations: Array<string> = []
+    for (const path of collectTsFiles(CLUSTER_ROOT)) {
+      for (const specifier of extractImportSpecifiers(
+        readFileSync(path, "utf8"),
+      )) {
+        if (
+          specifier.startsWith("~/")
+          || specifier === "@copilot-api/runtime"
+          || specifier.startsWith("@copilot-api/runtime/")
+          || (specifier.startsWith(".")
+            && !toRepoRelative(resolve(dirname(path), specifier)).startsWith(
+              "packages/cluster/src/",
+            ))
+        )
+          violations.push(`${toRepoRelative(path)} -> ${specifier}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   test("packages/runtime has no circular dependencies", () => {
     expect(findStronglyConnectedComponents(runtimeGraph)).toEqual([])
   })
@@ -372,7 +470,7 @@ describe("architecture boundaries", () => {
     expect(desktopNodeTsconfig.include ?? []).not.toContain("src/**/*")
   })
 
-  test("desktop renderer and desktop/shared never import @copilot-api/runtime", () => {
+  test("desktop renderer and desktop/shared never import runtime or cluster adapters", () => {
     const violations: Array<string> = []
     for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
       for (const filePath of collectTsFiles(rootDir)) {
@@ -380,7 +478,9 @@ describe("architecture boundaries", () => {
         const content = readFileSync(filePath, "utf8")
         for (const specifier of extractImportSpecifiers(content)) {
           if (
-            specifier === "@copilot-api/runtime"
+            specifier === "@copilot-api/cluster"
+            || specifier.startsWith("@copilot-api/cluster/")
+            || specifier === "@copilot-api/runtime"
             || specifier.startsWith("@copilot-api/runtime/")
           ) {
             violations.push(`${from} -> ${specifier}`)
@@ -424,6 +524,8 @@ describe("architecture boundaries", () => {
     for (const rootDir of [
       SRC_ROOT,
       TESTS_ROOT,
+      CLUSTER_ROOT,
+      CLUSTER_TESTS_ROOT,
       CORE_ROOT,
       CORE_TESTS_ROOT,
       RUNTIME_ROOT,
@@ -444,6 +546,7 @@ describe("architecture boundaries", () => {
 
     const unusedExports: Array<string> = []
     const packages = [
+      ["packages/cluster/package.json", "@copilot-api/cluster"],
       ["packages/core/package.json", "@copilot-api/core"],
       ["packages/runtime/package.json", "@copilot-api/runtime"],
     ] as const
@@ -472,16 +575,19 @@ describe("architecture boundaries", () => {
 
     const rootPkg = readPackageJson("package.json")
     const desktopPkg = readPackageJson("desktop/package.json")
+    const clusterPkg = readPackageJson("packages/cluster/package.json")
     const corePkg = readPackageJson("packages/core/package.json")
     const runtimePkg = readPackageJson("packages/runtime/package.json")
 
     expect(rootPkg.version).toBeTruthy()
     expect(desktopPkg.version).toBe(rootPkg.version)
+    expect(clusterPkg.private).toBe(true)
     expect(corePkg.private).toBe(true)
     expect(runtimePkg.private).toBe(true)
 
     const packages = [
       ["package.json", rootPkg],
+      ["packages/cluster/package.json", clusterPkg],
       ["packages/core/package.json", corePkg],
       ["packages/runtime/package.json", runtimePkg],
       ["desktop/package.json", desktopPkg],

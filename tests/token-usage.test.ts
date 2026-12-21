@@ -31,7 +31,7 @@ import {
 } from "~/lib/token-usage/pricing"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { tokenUsageRoute } from "~/routes/token-usage/route"
-import { translateToOpenAI } from "~/routes/messages/completions-translation"
+import { translateToOpenAI } from "~/services/routing/translate-request"
 import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
 import { buildProviderUpstreamHeaders } from "~/services/providers/provider-proxy"
 
@@ -265,6 +265,16 @@ describe("token usage storage", () => {
     expect(row.session_id).toBe("claude-session")
     expect(row.user_id).toBe("anthropic")
     expect(row.total_tokens).toBe(16)
+  })
+
+  test("settles each upstream call once when terminal and cleanup paths overlap", async () => {
+    const options = { endpoint: "responses", model: "same-model" } as const
+    const first = createCopilotTokenUsageRecorder(options)
+    first({ input_tokens: 5 })
+    first({ input_tokens: 5 })
+    createCopilotTokenUsageRecorder(options)({ input_tokens: 7 })
+    const page = await fetchEventsPage()
+    expect(page.items.map((item) => item.input_tokens).sort()).toEqual([5, 7])
   })
 
   test("includes the dispatched Copilot account only in admin events", async () => {

@@ -5,10 +5,13 @@ import type { ResponsesPayload } from "~/lib/types/responses"
 import {
   fillEmptyNamespaceToolDescriptions,
   removeUnsupportedTools,
-} from "~/routes/responses/handler"
+} from "~/services/execution/responses/execute"
 
-const makePayload = (tools: ResponsesPayload["tools"]): ResponsesPayload =>
-  ({ model: "gpt-5", input: [], tools }) as unknown as ResponsesPayload
+const makePayload = (tools: ResponsesPayload["tools"]): ResponsesPayload => ({
+  model: "gpt-5",
+  input: [],
+  tools,
+})
 
 describe("removeUnsupportedTools", () => {
   it("removes image_generation tools", () => {

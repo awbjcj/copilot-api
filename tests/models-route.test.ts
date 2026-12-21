@@ -15,6 +15,7 @@ import path from "node:path"
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
 import { CODEX_MODEL_CATALOG_MAX_BYTES } from "~/lib/catalog/codex-model-catalog"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
@@ -23,10 +24,8 @@ import {
 } from "@copilot-api/runtime/config/config-store"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
 import type { CodexModelsResponse } from "~/lib/types/codex-models"
-import {
-  isOpencodeUserAgent,
-  type OpencodeModel,
-} from "~/routes/models/opencode-models"
+import { isOpencodeUserAgent } from "~/lib/cli/user-agent"
+import { type OpencodeModel } from "~/routes/models/opencode-models"
 import bundledCodexCatalogJson from "~/routes/models/models.json"
 
 import {
@@ -96,6 +95,7 @@ await mock.module("@copilot-api/runtime/auth/token", () => ({
 const { state } = await import("@copilot-api/runtime/state")
 const { googleRoutes } = await import("~/routes/google/route")
 const { modelRoutes } = await import("~/routes/models/route")
+const { getModelMetadata } = await import("~/routes/models/model-metadata")
 const { providerModelRoutes } = await import("~/routes/provider/models/route")
 
 const originalFetch = globalThis.fetch
@@ -2039,6 +2039,29 @@ describe("model routes", () => {
     },
   )
 
+  test.each([false, true])(
+    "lets supportPdf=%s override a conflicting built-in model default",
+    (supportPdf) => {
+      const defaults = spyOn(
+        builtinProviderModelRegistry,
+        "getModelConfig",
+      ).mockReturnValue({ supportPdf: !supportPdf })
+      try {
+        const metadata = getModelMetadata(
+          "custom",
+          "pdf-test",
+          {},
+          {
+            models: { "pdf-test": { supportPdf } },
+          },
+        )
+        expect(metadata.supportPdf).toBe(supportPdf)
+      } finally {
+        defaults.mockRestore()
+      }
+    },
+  )
+
   test("updates Copilot PDF discovery when its live model metadata changes", async () => {
     state.models = createCopilotModels(["gpt-test"])
     state.models.data[0].capabilities.supports.vision = true
@@ -3899,6 +3922,123 @@ describe("model routes", () => {
     expect(synthetic?.model_messages.instructions_template).toBe(
       template?.model_messages?.instructions_template,
     )
+  })
+
+  test("keeps Codex's persistent level for Copilot models whose catalog entry offers it", async () => {
+    const copilotModels = createCopilotModels(["gpt-6.3-astra", "gpt-test"])
+    for (const model of copilotModels.data) {
+      model.supported_endpoints = ["/responses"]
+      model.capabilities.limits.max_prompt_tokens = 1_050_000
+      model.capabilities.supports.reasoning_effort = [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]
+      model.capabilities.supports.tool_calls = true
+    }
+    state.models = copilotModels
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    const catalogEntry = bundledCodexModels.find(
+      (model) => model.slug === "gpt-6.3-astra",
+    )
+    const persistentLevel = catalogEntry?.supported_reasoning_levels.find(
+      (level) => level.effort === "persistent",
+    )
+    if (!catalogEntry || !persistentLevel) {
+      throw new Error("Bundled GPT-6.3 Astra entry has no persistent level")
+    }
+    const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
+    expect(astra?.supported_reasoning_levels.at(-1)).toEqual(persistentLevel)
+    expect(
+      astra?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
+    expect(astra?.context_window).toBe(1_050_000)
+    expect(astra?.model_messages.persistent_instructions).toBe(
+      catalogEntry.model_messages.persistent_instructions,
+    )
+    expect(astra?.model_messages.persistent_turn_budget).toEqual(
+      catalogEntry.model_messages.persistent_turn_budget,
+    )
+
+    const other = body.models.find((model) => model.slug === "gpt-test")
+    expect(
+      other?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"])
+    expect(other?.model_messages.persistent_turn_budget).toBeUndefined()
+  })
+
+  test("keeps Copilot Persistent when the live Codex catalog omits the model", async () => {
+    enableCodexCatalog()
+    const copilotModels = createCopilotModels(["gpt-6.3-astra"])
+    const [model] = copilotModels.data
+    model.supported_endpoints = ["/responses"]
+    model.capabilities.supports.reasoning_effort = ["low", "high", "max"]
+    model.capabilities.supports.tool_calls = true
+    state.models = copilotModels
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    expect(body.models.some((entry) => entry.slug === "gpt-native")).toBe(true)
+    const astra = body.models.find((entry) => entry.slug === "gpt-6.3-astra")
+    const bundled = bundledCodexModels.find(
+      (entry) => entry.slug === "gpt-6.3-astra",
+    )
+    expect(
+      astra?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "high", "max", "ultra", "persistent"])
+    expect(astra?.model_messages.persistent_instructions).toBe(
+      bundled?.model_messages.persistent_instructions,
+    )
+    expect(astra?.model_messages.persistent_turn_budget).toEqual(
+      bundled?.model_messages.persistent_turn_budget,
+    )
+  })
+
+  test("does not add the persistent level to other providers' models with the same ID", async () => {
+    enabledProviders = ["custom"]
+    providerConfigs.custom = createProviderConfig(
+      "custom",
+      "https://custom.example",
+    )
+    fetchMock.mockImplementation((url, init) => {
+      const requestUrl = url instanceof Request ? url.url : url.toString()
+      if (!requestUrl.startsWith("https://custom.example")) {
+        return fetchModels(url, init)
+      }
+      return Promise.resolve(
+        Response.json({
+          data: [
+            { id: "gpt-6.3-astra", reasoning_efforts: ["low", "high", "max"] },
+          ],
+        }),
+      )
+    })
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    const providerModel = body.models.find(
+      (model) => model.slug === "custom/gpt-6.3-astra",
+    )
+    expect(
+      providerModel?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "high", "max", "ultra"])
+    expect(providerModel?.model_messages.persistent_turn_budget).toBeUndefined()
   })
 
   test.each([

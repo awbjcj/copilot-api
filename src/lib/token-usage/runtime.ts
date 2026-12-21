@@ -4,12 +4,8 @@ import { getSqliteDbPath } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { setInlineUsageDbPath } from "./db"
-import { usageDatabaseOperations } from "./operations"
-import {
-  InlineUsageWorker,
-  UsageWorker,
-  type UsageWorkerClient,
-} from "./worker-client"
+import { createConfiguredUsageWorker } from "./configured-operations"
+import { UsageWorker, type UsageWorkerClient } from "./worker-client"
 
 const INLINE_WORKER_ENV = "COPILOT_API_SQLITE_INLINE"
 const WORKER_HEALTHY_WINDOW_MS = 30_000
@@ -34,10 +30,7 @@ function createUsageWorker(): UsageWorkerClient {
   const dbPath = getSqliteDbPath()
   if (process.env[INLINE_WORKER_ENV] === "1") {
     setInlineUsageDbPath(dbPath)
-    return new InlineUsageWorker({
-      handlers: usageDatabaseOperations,
-      onTerminate: () => setInlineUsageDbPath(null),
-    })
+    return createConfiguredUsageWorker(() => setInlineUsageDbPath(null))
   }
   return new UsageWorker(dbPath)
 }
@@ -74,6 +67,24 @@ export function getUsageStoreHealthStatus(): {
     return { enabled: true, status: "degraded" }
   }
   return { enabled: true, status: "ok" }
+}
+
+export async function getUsageStoreReadiness(): Promise<
+  ReturnType<typeof getUsageStoreHealthStatus>
+> {
+  const health = getUsageStoreHealthStatus()
+  if (
+    health.status !== "ok"
+    || (process.env.COPILOT_API_POSTGRES_URL === undefined
+      && process.env.COPILOT_API_REDIS_URL === undefined)
+  )
+    return health
+  try {
+    await getUsageWorker().execute("checkUsageDatabase", "readiness")
+    return health
+  } catch {
+    return { enabled: true, status: "degraded" }
+  }
 }
 
 export function getUsageWorker(): UsageWorkerClient {

@@ -1,3 +1,5 @@
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
+import { loadSharedCopilotRuntime } from "~/services/copilot/runtime"
 import type { Context } from "hono"
 
 import { resolveRequestCopilotModels } from "~/services/copilot/account-runtime"
@@ -507,7 +509,12 @@ export async function getAggregatedModels(
 ): Promise<Array<ClientModel>> {
   if (requestContext.getStore()?.apiKey?.copilotOnly)
     return getPersonalCopilotModelRecords()
-  const rawCopilotModels = getCopilotModelRecords()
+  const shared = usesSharedOAuth()
+  const sharedRuntime = shared ? await loadSharedCopilotRuntime() : undefined
+  const hasCopilot =
+    shared ? Boolean(sharedRuntime?.copilotToken) : isGitHubCopilotAvailable()
+  const rawCopilotModels =
+    shared ? (sharedRuntime?.models?.data ?? []) : getCopilotModelRecords()
   const copilotConfig = getRawProviderConfig(GITHUB_COPILOT_PROVIDER)
   const isCopilotImage = (model: Model) =>
     isImageOnlyModel(GITHUB_COPILOT_PROVIDER, model.id, model, copilotConfig)
@@ -521,14 +528,14 @@ export async function getAggregatedModels(
     )
     .map(normalizeCopilotModel)
   const rawCopilotImages =
-    selectors.includeImageModels && isGitHubCopilotAvailable() ?
+    selectors.includeImageModels && hasCopilot ?
       withProviderImageModels(
         GITHUB_COPILOT_PROVIDER,
         rawCopilotModels.filter(isCopilotImage),
       )
     : []
   const copilotImages =
-    selectors.includeImageModels && isGitHubCopilotAvailable() ?
+    selectors.includeImageModels && hasCopilot ?
       normalizeProviderModels(
         GITHUB_COPILOT_PROVIDER,
         (

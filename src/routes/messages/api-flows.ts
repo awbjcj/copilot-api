@@ -1,10 +1,13 @@
-import type { ConsolaInstance } from "consola"
+import type {
+  ChatCompletionsFlowOptions,
+  MessagesFlowOptions,
+  ProduceChatMessages,
+  ResponsesFlowOptions,
+} from "~/services/execution/messages"
 import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
 
-import type { CompactType } from "@copilot-api/runtime/http/compact"
-import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { Model } from "@copilot-api/core/types/models"
 
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
@@ -37,17 +40,14 @@ import {
   buildErrorEvent,
   createResponsesStreamState,
   translateResponsesStreamEvent,
-} from "~/routes/messages/responses-stream-translation"
-import {
-  translateAnthropicMessagesToResponsesPayload,
-  translateResponsesResultToAnthropic,
-} from "~/routes/messages/responses-translation"
+} from "~/protocols/messages-responses/responses-stream-to-messages"
+import { translateResponsesResultToAnthropic } from "~/protocols/messages-responses/responses-adapter"
 import {
   applyResponsesApiContextManagement,
   compactInputByLatestCompaction,
   getResponsesTransportForModel,
   getResponsesRequestOptions,
-} from "~/routes/responses/utils"
+} from "~/services/execution/responses/utils"
 import type {
   ChatCompletionChunk,
   ChatCompletionResponse,
@@ -58,7 +58,7 @@ import type {
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
-import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { isCodexUserAgent } from "~/lib/cli/user-agent"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
 import {
   createMessages as createCopilotMessages,
@@ -74,15 +74,16 @@ import {
   type CopilotUsage,
 } from "~/lib/types/anthropic"
 import {
-  translateToAnthropic,
+  translateAnthropicMessagesToResponsesPayload,
   translateToOpenAI,
-} from "./completions-translation"
-import { prepareMessagesApiPayload } from "./preprocess"
+} from "~/services/routing/translate-request"
+import { translateToAnthropic } from "~/protocols/messages-chat/translation"
+import { prepareMessagesApiPayload } from "~/services/execution/messages-preprocess"
 import {
   flushPendingAnthropicStreamEvents,
   translateChunkToAnthropicEvents,
   translateErrorToAnthropicErrorEvent,
-} from "./completions-stream-translation"
+} from "~/protocols/messages-chat/stream"
 
 const COPILOT_CONTEXT_CACHE_SYSTEM_MARKER_LIMIT = 2
 const COPILOT_CONTEXT_CACHE_NON_SYSTEM_MARKER_LIMIT = 1
@@ -95,30 +96,6 @@ export const messagesApiFlowDependencies = {
   createMessages: createCopilotMessages,
   createResponses: createCopilotResponses,
   getRawProviderConfig,
-}
-
-export interface FlowBaseOptions {
-  logger: ConsolaInstance
-  subagentMarker?: SubagentMarker | null
-  requestId: string
-  sessionId?: string
-  compactType?: CompactType
-  forwardStructuredOutput?: boolean
-  usageEndpoint?: TokenUsageEndpoint
-}
-
-interface ResponsesFlowOptions extends FlowBaseOptions {
-  selectedModel?: Model
-}
-
-interface MessagesFlowOptions extends FlowBaseOptions {
-  anthropicBetaHeader?: string
-  selectedModel?: Model
-}
-
-interface ChatCompletionsFlowOptions extends FlowBaseOptions {
-  selectedModel?: Model
-  omitTrailingThinkingSignature?: boolean
 }
 
 const assertStructuredOutputSupport = (
@@ -234,7 +211,7 @@ export const handleWithChatCompletions = async (
       "Omitting trailing finish-chunk thinking signature for Claude print-mode stream",
     )
   }
-  return streamGeneratedMessages(c, async (stream) => {
+  const produce: ProduceChatMessages = async (emit) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
       messageStartSent: false,
@@ -270,41 +247,34 @@ export const handleWithChatCompletions = async (
           omitTrailingThinkingSignature,
         })
 
-        for (const event of events) {
-          const eventData = JSON.stringify(event)
-          debugLazy(logger, () => ["Translated Anthropic event:", eventData])
-          await writeSSEIfConnected(stream, {
-            event: event.type,
-            data: eventData,
-          })
-        }
+        for (const event of events) await emit(event)
       }
     } catch (error) {
       logger.warn("Chat completions stream interrupted:", error)
     }
 
     for (const event of flushPendingAnthropicStreamEvents(streamState)) {
-      const eventData = JSON.stringify(event)
-      debugLazy(logger, () => ["Translated Anthropic event:", eventData])
-      await writeSSEIfConnected(stream, {
-        event: event.type,
-        data: eventData,
-      })
+      await emit(event)
     }
 
     if (!streamState.messageCompleted) {
       logger.warn(
         "Chat completions stream ended without completion; sending error event",
       )
-      const errorEvent = translateErrorToAnthropicErrorEvent()
-      await writeSSEIfConnected(stream, {
-        event: errorEvent.type,
-        data: JSON.stringify(errorEvent),
-      })
+      await emit(translateErrorToAnthropicErrorEvent())
     }
 
     recordUsage(usage)
-  })
+  }
+  if (options.renderStream) return options.renderStream(produce)
+
+  return streamGeneratedMessages(c, (stream) =>
+    produce(async (event) => {
+      const data = JSON.stringify(event)
+      debugLazy(logger, () => ["Translated Anthropic event:", data])
+      await writeSSEIfConnected(stream, { event: event.type, data })
+    }),
+  )
 }
 
 export const handleWithResponsesApi = async (
@@ -312,8 +282,13 @@ export const handleWithResponsesApi = async (
   anthropicPayload: AnthropicMessagesPayload,
   options: ResponsesFlowOptions,
 ) => {
-  const { logger, selectedModel, forwardStructuredOutput, ...requestOptions } =
-    options
+  const {
+    logger,
+    selectedModel,
+    forwardStructuredOutput,
+    transport: plannedTransport,
+    ...requestOptions
+  } = options
   assertStructuredOutputSupport(
     anthropicPayload,
     selectedModel,
@@ -346,9 +321,11 @@ export const handleWithResponsesApi = async (
 
   const { vision, initiator } = getResponsesRequestOptions(responsesPayload)
   const transport =
-    getResponsesTransportForModel(selectedModel, {
+    plannedTransport
+    ?? getResponsesTransportForModel(selectedModel, {
       compactType: requestOptions.compactType,
-    }) ?? "http"
+    })
+    ?? "http"
   const response = await messagesApiFlowDependencies.createResponses(
     responsesPayload,
     {

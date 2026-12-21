@@ -488,6 +488,7 @@ export async function getPersonalCopilotUsage(
     const usage = await getCopilotUsage(
       undefined,
       signal ? AbortSignal.any([signal, timeout]) : timeout,
+      false,
       runtime,
     )
     await requireCurrentGrant(account, keyId)

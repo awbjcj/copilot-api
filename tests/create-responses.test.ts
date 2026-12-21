@@ -26,7 +26,7 @@ import {
 import { getConfig, invalidateConfigCache } from "@copilot-api/runtime/config"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { state } from "@copilot-api/runtime/state"
-import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
+import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
 import { HTTPError } from "~/lib/http/error"
 import * as copilotRuntime from "~/services/copilot/runtime"
 import {

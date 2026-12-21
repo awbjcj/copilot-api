@@ -6,14 +6,14 @@ import type {
   GatewayApiKeyConfig,
 } from "@copilot-api/core/types/api-key"
 import type { RequestEventObserver } from "@copilot-api/core/types/gateway-plugins"
-import type { RequestTiming } from "@copilot-api/core/types/token-usage"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
+import type {
+  RequestTiming,
+  UpstreamQuotaTarget,
+} from "@copilot-api/core/types/token-usage"
 import type { State } from "../state"
 
-export interface UpstreamQuotaTarget {
-  model?: string
-  serviceTier?: string
-}
+export type { UpstreamQuotaTarget } from "@copilot-api/core/types/token-usage"
 
 export interface RequestContext {
   apiKey?: GatewayApiKeyConfig
@@ -33,6 +33,7 @@ export interface RequestContext {
   safeguardsReview?: boolean
   parentSessionId: string | undefined
   subagent?: SubagentMarker | null
+  modelObserver?: Pick<RequestEventObserver, "setModel" | "setActualModel">
   pluginRequest?: RequestEventObserver
   requestTiming?: RequestTiming
 }

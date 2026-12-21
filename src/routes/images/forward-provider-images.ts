@@ -1,4 +1,4 @@
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import type { ConsolaInstance } from "consola"
 
 import {
@@ -63,7 +63,7 @@ export async function forwardProviderImagesWithLogging(
       imageForwardDependencies.debugJsonAsync,
       multipartForm,
     )
-    setPluginRequestActualModel(
+    prepareUpstreamAttempt(
       actualModel,
       providerConfig,
       operation === "edits" ? "images_edits" : "images_generations",
@@ -132,7 +132,7 @@ export async function forwardXaiImagesWithLogging(
     },
     method: "POST",
     signal: request.signal,
-  } as RequestInit)
+  })
   const upstreamResponse = await forwardProviderImagesWithLogging(
     providerConfig,
     upstreamRequest,

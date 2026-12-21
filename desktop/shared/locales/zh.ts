@@ -870,6 +870,8 @@ const zh: Locale = {
     saving: '保存中…',
   },
   configEditor: {
+    sharedFormOnly:
+      '共享 PostgreSQL 配置：可在表单中修改非敏感设置。此处不提供原始 JSON 或凭据字段。',
     title: '高级配置',
     editMode: '配置编辑方式',
     form: '可视化',
@@ -885,18 +887,19 @@ const zh: Locale = {
     reloadDiscard: '重新加载并放弃更改',
     mergeLatest: '加载最新并保留草稿',
     mergeConflicts:
-      '以下字段在草稿和文件中都被修改：{{fields}}。请选择这些字段使用哪一份值；其他修改会保留。',
+      '草稿和已保存的配置都修改了以下字段：{{fields}}。请选择要保留的值。其他更改会保留。',
     keepMine: '冲突字段使用我的值',
-    keepDisk: '冲突字段使用磁盘值',
+    keepDisk: '冲突字段使用已保存的值',
     merged: '已合并到最新配置，请检查草稿后保存。',
     legacyWarning:
       '保留了未修改的旧配置值：{{fields}}。服务将按现有规则归一化处理。',
     errors: {
-      conflict:
-        '配置文件已被其他操作修改。可加载最新文件并保留草稿，或放弃更改。',
+      sharedConsoleRequired:
+        '使用共享 PostgreSQL 配置时，请在运行中的网关 Web Console 内打开“高级配置”。',
+      conflict: '配置已被其他操作修改。可加载最新配置并保留草稿，或放弃更改。',
       validation: '请检查配置内容后重试。',
-      readFailed: '读取配置失败，请检查文件访问权限后重试。',
-      saveFailed: '保存配置失败，请检查文件访问权限后重试。',
+      readFailed: '读取配置失败，请重试。',
+      saveFailed: '无法确认配置是否已保存，请重新加载并核对配置后再重试。',
       applyFailed: '应用配置失败，请重试。',
     },
     discard: '撤销更改',
@@ -1086,7 +1089,7 @@ const zh: Locale = {
     insecureOrigin:
       '当前 HTTP 连接会明文传输 Admin API Key。远程访问建议使用 HTTPS。',
     adminKeyLabel: 'Admin API Key',
-    adminKeyPlaceholder: '请输入 config.json 中的 auth.adminApiKey',
+    adminKeyPlaceholder: '请输入当前的管理员密钥',
     showKey: '显示',
     hideKey: '隐藏',
     rememberKey: '在此设备上记住登录',
@@ -1095,8 +1098,27 @@ const zh: Locale = {
     keyRequired: '请输入 Admin API Key。',
     invalidKey: 'Admin API Key 无效，或服务端尚未配置 auth.adminApiKey。',
     sessionExpired: '登录已失效，请重新输入 Admin API Key。',
+    adminKeyRotated: '管理员密钥已更换，请使用新密钥登录。',
+    rotationDescription:
+      '更换所有网关实例的管理员密钥。继续前请将新密钥保存在密码管理器中。更换后需要重新登录，客户端 API Key 不受影响。',
+    rotationCurrentKey: '当前管理员密钥',
+    rotationNewKey: '新管理员密钥',
+    rotationConfirmKey: '确认新管理员密钥',
+    rotationAction: '更换密钥',
+    rotationRequired: '请输入当前密钥和新密钥。',
+    rotationMismatch: '两次输入的新密钥不一致。',
+    rotationIncorrectCurrent: '当前管理员密钥不正确。',
+    rotationKeyHint:
+      '请使用长度为 32 至 256 个字符的随机密钥，至少包含 12 种不同的字符。仅限英文字母、数字、连字符和下划线。',
+    rotationKeyNotUnique: '新密钥不能与当前管理员密钥或客户端 API Key 相同。',
+    rotationConflict: '更换期间配置已更新。请确认当前密钥后重试。',
+    rotationUnconfirmed:
+      '未能确认是否更换成功。请先尝试用新密钥登录，再决定是否重试。',
+    rotationSecureRequired:
+      '请通过 HTTPS 或本机回环地址打开 Web 控制台来更换密钥。',
+    rotationFailed: '无法更换管理员密钥。',
     setupHint:
-      '可在网关 config.json 的 auth.adminApiKey 中查看或配置（Docker 部署在挂载的 /data 目录内）。',
+      '使用共享 PostgreSQL 时，请输入集群当前的管理员密钥。文件模式下可查看 config.json 中的 auth.adminApiKey（Docker 路径为 /data/config.json）。',
     reloadConfig: '重载配置',
     reloadingConfig: '重载中...',
     reloadedConfig: '已重载',

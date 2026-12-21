@@ -335,7 +335,7 @@ export async function pollPersonalCopilotDeviceAuth(
       verbose: false,
     }
     const usage = copilotIdentity.safeParse(
-      await getCopilotUsage(undefined, operation, runtime),
+      await getCopilotUsage(undefined, operation, false, runtime),
     )
     operation.throwIfAborted()
     if (!usage.success || usage.data.chat_enabled === false) {

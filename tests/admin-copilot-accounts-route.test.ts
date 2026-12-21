@@ -454,16 +454,26 @@ test("selects account-local models, headers, and hosts and shares a single token
       })
     }
     expect(Object.fromEntries(exchanges)).toEqual({ a: 1, b: 1 })
-    const denied = await request(
-      "/v1/embeddings",
-      "POST",
-      { input: ["test"], model: "model-b" },
-      first.apiKey,
-    )
-    expect(denied.status).toBe(403)
-    expect(await denied.json()).toMatchObject({
-      error: { code: "model_not_allowed" },
-    })
+    const messages = [{ role: "user", content: "test" }]
+    const callsBeforeDenial = upstream.mock.calls.length
+    for (const [path, body] of [
+      ["/v1/embeddings", { input: ["test"] }],
+      ["/v1/responses", { input: "test" }],
+      ["/v1/messages", { messages, max_tokens: 10 }],
+      ["/v1/chat/completions", { messages }],
+    ] as const) {
+      const denied = await request(
+        path,
+        "POST",
+        { ...body, model: "model-b" },
+        first.apiKey,
+      )
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toMatchObject({
+        error: { code: "model_not_allowed" },
+      })
+    }
+    expect(upstream.mock.calls.length).toBe(callsBeforeDenial)
     const payload = { input: ["test"], model: "model-a" }
     const responsesToRetry = await Promise.all([
       request("/v1/embeddings", "POST", payload, first.apiKey),

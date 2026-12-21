@@ -22,7 +22,7 @@ import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rat
 import { CopilotUpstreamError } from "@copilot-api/runtime/http/http-error"
 import {
   requestContext,
-  setPluginRequestActualModel,
+  prepareUpstreamAttempt,
 } from "~/lib/http/request-context"
 import { withRequestCopilotState } from "~/services/copilot/account-runtime"
 import { observeCopilotHttpQuota } from "~/services/copilot/runtime"
@@ -147,7 +147,7 @@ export const createMessages = async (
     consola.log(`<-- model: ${payload.model}`)
 
     const transportConfig = getUpstreamTransportConfig()
-    setPluginRequestActualModel(payload.model)
+    prepareUpstreamAttempt(payload.model)
     const response = await fetchUpstreamWithLifecycle(
       `${copilotBaseUrl(runtime)}/v1/messages`,
       {

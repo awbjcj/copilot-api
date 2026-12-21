@@ -10,6 +10,7 @@ import {
 import { Hono } from "hono"
 
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
+import { getProviderUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { supportsNativeDeepSeekAlphaSearch } from "~/services/providers/provider-proxy"
 import { traceIdMiddleware } from "~/lib/http/trace"
@@ -297,12 +298,10 @@ beforeEach(async () => {
   state.verbose = false
   fetchMock.mockClear()
   createResponsesMock.mockClear()
-  alphaSearchResponsesDependencies.createResponses =
-    createResponsesMock as never
+  alphaSearchResponsesDependencies.createResponses = createResponsesMock
   alphaSearchResponsesDependencies.findEndpointModel = (model) =>
     state.models?.data.find((candidate) => candidate.id === model)
-  alphaSearchResponsesDependencies.createUsageRecorder = (() =>
-    () => {}) as never
+  alphaSearchResponsesDependencies.createUsageRecorder = () => () => {}
   alphaSearchResponsesDependencies.now = () =>
     Date.parse("2026-08-03T12:00:00.000Z")
   alphaSearchResponsesDependencies.resolveMappedModel = (model) =>
@@ -727,6 +726,47 @@ describe("native Alpha Search usage integration", () => {
     expect(page.items[0].endpoint).toBe("responses")
     expect(page.items[0].model).toBe("gpt-6-luna")
     expect(page.items[0].total_tokens).toBe(150)
+  })
+
+  test("attributes a failed multi-key search to its final attempted key", async () => {
+    alphaSearchCodexPriorityEnabled = false
+    const apiKeys = ["sk-alpha-primary-0001", "sk-alpha-backup-0002"]
+    deepseekProviderConfig!.apiKey = apiKeys[0]
+    deepseekProviderConfig!.apiKeys = apiKeys
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(new Response("first failure", { status: 503 })),
+    )
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(new Response("second failure", { status: 429 })),
+    )
+
+    const response = await createApp(true).request(
+      "/deepseek/v1/alpha/search",
+      {
+        method: "POST",
+        body: JSON.stringify(
+          createFallbackPayload(
+            { search_query: [{ q: "failed multi-key search" }] },
+            { model: "deepseek-flash" },
+          ),
+        ),
+      },
+    )
+
+    expect(response.status).toBe(429)
+    await response.text()
+    const page = await getTokenUsageEventsPage({
+      period: "today",
+      page: 1,
+      pageSize: 20,
+    })
+    expect(page.items).toHaveLength(1)
+    expect(page.items[0].upstream_credential).toBe(
+      getProviderUpstreamCredential({
+        ...deepseekProviderConfig!,
+        apiKey: apiKeys[1],
+      }),
+    )
   })
 
   test("does not apply official DeepSeek prices to a custom native endpoint", async () => {
@@ -1912,7 +1952,7 @@ describe("Alpha search Responses adapter", () => {
     }
     expect(missingAuthBody.error.message).toContain("Copilot token not found")
 
-    alphaSearchResponsesDependencies.createResponses = (() =>
+    alphaSearchResponsesDependencies.createResponses = () =>
       Promise.reject(
         new HTTPError(
           "rate limited",
@@ -1924,7 +1964,7 @@ describe("Alpha search Responses adapter", () => {
             },
           }),
         ),
-      )) as never
+      )
     const rateLimited = await requestFallback(
       createFallbackPayload(
         { search_query: [{ q: "rate limit" }] },

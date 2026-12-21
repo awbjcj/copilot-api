@@ -1,3 +1,5 @@
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import consola from "consola"
 import { Hono } from "hono"
 
@@ -46,7 +48,14 @@ usageRoute.get("/", async (c) => {
         ),
       )
     }
-    const usage = await getCopilotUsage(undefined, c.req.raw.signal)
+    const shared = usesSharedOAuth()
+    const token = shared ? await readSelectedGitHubToken() : undefined
+    if (token === null) return c.json(null)
+    const signal =
+      shared ?
+        AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15_000)])
+      : c.req.raw.signal
+    const usage = await getCopilotUsage(token, signal, shared)
     return c.json(usage)
   } catch (error) {
     if (getRequestPersonalCopilotAccount()) return await forwardError(c, error)

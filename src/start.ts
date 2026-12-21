@@ -3,7 +3,7 @@
 import { defineCommand } from "citty"
 import consola from "consola"
 import { setTimeout as delay } from "node:timers/promises"
-import { serve, type ServerHandler } from "srvx"
+import { serve } from "srvx"
 
 import { getCopilotAccountConfig } from "./lib/auth/copilot-account-config"
 import { runProviderSetup } from "./auth"
@@ -12,8 +12,16 @@ import {
   listEnabledProviders,
   mergeConfigWithDefaults,
 } from "@copilot-api/runtime/config"
+import {
+  startSharedConfig,
+  stopSharedConfig,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
-import { setupCopilotRuntime } from "~/services/copilot/runtime"
+import {
+  setupCopilotRuntime,
+  setupSharedCopilotModels,
+} from "~/services/copilot/runtime"
 import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
@@ -112,11 +120,15 @@ async function setupProviderMode(options: {
 
   if (options.allowConsoleSetup) {
     consola.info(
-      `No enabled providers configured. Starting in Web Console setup mode. Open ${options.serverUrl}/console and sign in with auth.adminApiKey from ${PATHS.CONFIG_PATH}.`,
+      `No enabled providers configured. Starting in Web Console setup mode. Open ${options.serverUrl}/console and sign in with auth.adminApiKey from ${usesSharedConfig() ? "the shared configuration" : PATHS.CONFIG_PATH}.`,
     )
     return
   }
 
+  if (usesSharedConfig())
+    throw new Error(
+      "No enabled provider configured. Use --console-setup or provision shared config before startup.",
+    )
   if (!isGitHubCopilotEnabled()) {
     throw new Error(
       "No enabled providers found. Enable GitHub Copilot with `copilot-api provider enable github-copilot`, or enable another configured provider.",
@@ -156,7 +168,24 @@ export async function runServer(options: RunServerOptions): Promise<void> {
 
   consola.options.throttle = 0
 
-  const config = await withConfigMutation(mergeConfigWithDefaults)
+  const { usesSharedOAuth, startSharedOAuth, stopSharedOAuth } =
+    await import("@copilot-api/runtime/auth/shared-oauth")
+  if (usesSharedOAuth()) {
+    if (!usesSharedConfig() || options.showToken)
+      throw new Error(
+        "Shared OAuth requires shared configuration and prohibits --show-token.",
+      )
+    await startSharedOAuth()
+    registerProcessCleanup(stopSharedOAuth)
+  }
+  if (usesSharedConfig()) {
+    await startSharedConfig()
+    registerProcessCleanup(stopSharedConfig)
+  }
+  const config =
+    usesSharedConfig() ?
+      mergeConfigWithDefaults()
+    : await withConfigMutation(mergeConfigWithDefaults)
 
   const configuredApiKeys = getConfiguredApiKeys()
   const binding = resolveServerBinding(
@@ -196,8 +225,16 @@ export async function runServer(options: RunServerOptions): Promise<void> {
     hasAdminApiKey: getConfiguredAdminApiKeys().length > 0,
   })
 
+  const sharedOAuth = usesSharedOAuth()
+  if (sharedOAuth && (options.githubToken || readGitHubTokenFromEnv())) {
+    throw new Error("Do not set a GitHub token override in shared OAuth mode.")
+  }
+  const sharedCopilotReady =
+    sharedOAuth
+    && isGitHubCopilotEnabled()
+    && (await setupSharedCopilotModels())
   const resolvedGitHubToken =
-    isGitHubCopilotEnabled() ?
+    !sharedOAuth && isGitHubCopilotEnabled() ?
       await resolveGitHubToken(options.githubToken)
     : null
   if (resolvedGitHubToken && isGitHubCopilotEnabled()) {
@@ -205,7 +242,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
       resolvedGitHubToken.token,
       resolvedGitHubToken.source,
     )
-  } else {
+  } else if (!sharedCopilotReady) {
     await setupProviderMode({ allowConsoleSetup, serverUrl })
   }
 
@@ -218,6 +255,16 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   })
   registerProcessCleanup(() => defaultOAuthLoginSessionManager.cancelAll())
   if (plugins) registerProcessCleanup(() => plugins.close())
+  const redisUrl = process.env.COPILOT_API_REDIS_URL
+  if (redisUrl !== undefined) {
+    const { RedisRateLimitStore } =
+      await import("@copilot-api/cluster/rate-limit/redis-rate-limit-store")
+    const { setSharedRateLimitStore } =
+      await import("./lib/auth/api-key-rate-limit")
+    const store = new RedisRateLimitStore(redisUrl)
+    setSharedRateLimitStore(store)
+    registerProcessCleanup(() => store.close())
+  }
   const server = createServer({
     networkExposed: binding.networkExposed,
     port: options.port,
@@ -231,6 +278,15 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const { startVideoUsageSettlement } = await import("./lib/video-settlement")
   const { settlePendingVideoUsage } =
     await import("./services/xai/video-usage-settlement")
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined) {
+    const { getUsageWorker, isTokenUsageStorageEnabled } =
+      await import("./lib/token-usage/runtime")
+    if (!isTokenUsageStorageEnabled())
+      throw new Error(
+        "PostgreSQL usage requires a supported SQLite runtime for local gateway state",
+      )
+    await getUsageWorker().execute("checkUsageDatabase")
+  }
   await startTokenUsageRetention()
   if (config.auth?.apiKeyConfigs?.some((key) => key.quota)) {
     try {
@@ -242,7 +298,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   startVideoUsageSettlement(settlePendingVideoUsage)
 
   const listener = serve({
-    fetch: server.fetch as ServerHandler,
+    fetch: server.fetch,
     hostname: binding.hostname,
     port: options.port,
     // The process cleanup runtime drains the listener before closing storage.

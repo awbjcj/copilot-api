@@ -8,6 +8,28 @@
 
 仓库提供的 Compose 文件使用当前已发布的 `ghcr.io/caozhiyuan/copilot-api:latest` 镜像，无需在用户机器上构建镜像。它将 gateway 状态保存在 `/data`，并以非 root 的 `bun` 用户运行服务。
 
+如果发行版本已发布原生镜像，可在 `.env` 中设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native`。如需固定版本，请使用该版本实际发布的 `v<版本号>-native` 标签。
+
+## 集群版本
+
+只有 `-native-cluster` Docker 镜像支持 PostgreSQL 和 Redis 共享后端。设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v<版本号>-native-cluster`（也可用 `latest-native-cluster`）。发布工作流为 Linux amd64 和 arm64 构建此版本。要本地构建，运行 `docker build --target native-cluster -t copilot-api:native-cluster .`，并设置 `COPILOT_API_IMAGE=copilot-api:native-cluster`。按需设置后端变量；数据库初始化和迁移见[多实例部署](multi-instance.md)。
+
+也可以在对应版本的源码目录运行 `bun run build:native:cluster`，生成宿主机可直接运行的 `dist-native/copilot-api-native-cluster`（Windows 带 `.exe`）。如果实验集群之前用的是普通镜像或二进制，**重启前先换成集群版**，保留原有密钥和数据，并使用[集群配置](multi-instance.md#共享服务)。npm、Desktop、普通 Docker 镜像及 `bun run build:native` 不打包集群适配器和 PostgreSQL/ioredis 驱动，检测到集群设置会拒绝启动，不会回退到本地数据。迁移工具仍在对应版本的源码目录运行。
+
+### 使用本地构建的原生镜像
+
+在 `.env` 中设置 `COPILOT_API_IMAGE=copilot-api:native`，然后在仓库根目录执行以下命令，不用再走下面的远端镜像快速启动流程。将 `YOUR_GATEWAY_API_KEY` 替换为强密钥。如果已配置 GitHub token，可跳过登录命令。
+
+```sh
+docker build --target native -t copilot-api:native .
+mkdir -p copilot-data
+docker compose run --pull never --rm copilot-api --auth keys --add YOUR_GATEWAY_API_KEY
+docker compose run --pull never --rm copilot-api --auth login
+docker compose up -d --pull never
+```
+
+使用本地镜像时，不要执行 `docker compose pull`。
+
 ### 使用 Docker Compose 快速启动
 
 在仓库根目录执行以下命令。将 `YOUR_GATEWAY_API_KEY` 替换为客户端访问 gateway 时使用的强密钥：
@@ -47,3 +69,13 @@ COPILOT_API_OAUTH_APP=opencode
 ```
 
 Token 和代理变量也可以在同一文件中覆盖。代理地址必须能从容器内部访问。容器内部端口保持 `4141`，以便健康检查正常工作。
+
+### 多个网关共用一个 HTTPS 入口
+
+两个网关的初始化、SQLite 迁移和验收顺序见[部署两个网关节点](multi-instance.md)。
+
+可选的 [NGINX 开源版配置示例](../../examples/nginx-client-affinity.conf)是一份完整的 `nginx.conf`，适合同一台机器上的两个网关进程。它只监听本机 4141，转发到本机 4142 和 4143；节点列表稳定时，同一个 Client API Key 会落到同一台网关。在 Linux/WSL 上用 Docker host 网络时，挂载到 `/etc/nginx/nginx.conf`，先执行 `nginx -t` 再启动或重载。跨机器部署时，把后端改为各自的内网地址和端口。此入口也代理控制台和管理 API，不能直接对公网开放。公网推理请使用仅放行推理路由的独立 HTTPS 入口，不要暴露后端网关、PostgreSQL 或 Redis 的端口。
+
+- 每台网关配置相同的有效 Client API Key（见[共享配置](postgres-config.md)）。NGINX 拒绝未带 Key 的请求，**Key 是否有效仍由网关逐次校验**。示例只接受请求头中的单个无空白 Key，优先级为 `x-api-key`、`x-goog-api-key`、`Authorization: Bearer`。不要把密钥放在 URL 里，也不要记录认证头或参与哈希的原始 Key。
+- 仅转发示例列出的推理和模型目录接口，不开放 Console、管理 API、健康检查或带 provider 前缀的路径。客户端需要其他接口时逐条添加。已关闭 SSE 响应缓冲；转发 Upgrade 不会让原本不支持 WebSocket 的网关获得该能力。32 MiB 是代理对 HTTP 请求体的限制，不会提高上游或 WebSocket 的限制。
+- 这里选的是**网关节点，不是 OAuth 账号**。一个高流量 Key 仍会集中在一台。节点变动或故障后，Key 可能被分配到其他节点。NGINX 不会迁移已建立的 WebSocket、接管另一台的上游连接池，或自动重发失败的生成请求。客户端需要重新连接；续接状态丢失时，从客户端保留的上下文重新发起请求。各 OAuth provider 应分别验证凭据共享和刷新后再接流量，不要让多个节点共用可写的凭据目录。

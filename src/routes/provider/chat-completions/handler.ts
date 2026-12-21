@@ -1,3 +1,4 @@
+import { planProviderAttempt } from "~/services/routing/plan"
 import { events } from "fetch-event-stream"
 import type { Context } from "hono"
 
@@ -53,7 +54,11 @@ export async function handleProviderChatCompletionsForProvider(
   const providerConfig =
     configuredProvider
     && resolveProviderConfigForModel(configuredProvider, payload.model)
-  if (!providerConfig || providerConfig.type !== "openai-compatible") {
+  if (
+    !providerConfig
+    || planProviderAttempt("chat", providerConfig.type, payload.model).kind
+      !== "native"
+  ) {
     return c.json(
       {
         error: {
@@ -71,10 +76,7 @@ export async function handleProviderChatCompletionsForProvider(
     extraBody: modelConfig?.extraBody,
   })
   applyProviderStreamOptions(payload)
-  applyDashScopePreserveThinkingDefault(
-    payload as unknown as Record<string, unknown>,
-    providerConfig,
-  )
+  applyDashScopePreserveThinkingDefault(payload, providerConfig)
   applyProviderContextCache(payload, modelConfig, providerConfig)
 
   debugJson(logger, "provider.chat_completions.request", {

@@ -95,7 +95,8 @@ const {
   messagesApiFlowDependencies,
   prepareCopilotChatCompletionsPayload,
 } = await import("~/routes/messages/api-flows")
-const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
+const { responsesUtilsDependencies } =
+  await import("~/services/execution/responses/utils")
 
 const defaultMessagesApiFlowDependencies = { ...messagesApiFlowDependencies }
 const defaultResponsesUtilsDependencies = { ...responsesUtilsDependencies }
@@ -1044,7 +1045,7 @@ test("messages Messages flow emits an error event when the upstream stream throw
         }
         throw new Error("upstream connection reset")
       })()
-      return Promise.resolve(stream) as unknown as Promise<CreateMessagesReturn>
+      return Promise.resolve(stream)
     },
   )
 

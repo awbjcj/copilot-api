@@ -924,6 +924,8 @@ const en = {
     saving: 'Saving…',
   },
   configEditor: {
+    sharedFormOnly:
+      'Shared PostgreSQL configuration: use the visual form for non-secret settings. Raw JSON and credential fields are not available here.',
     title: 'Advanced configuration',
     editMode: 'Configuration editor mode',
     form: 'Visual',
@@ -939,20 +941,21 @@ const en = {
     reloadDiscard: 'Reload and discard changes',
     mergeLatest: 'Reload and keep changes',
     mergeConflicts:
-      'Both the draft and file changed these fields: {{fields}}. Choose which values to keep for these fields; other edits will be preserved.',
+      'These fields changed in both your draft and the saved configuration: {{fields}}. Choose which values to keep. Other edits will be preserved.',
     keepMine: 'Use my values for conflicts',
-    keepDisk: 'Use file values for conflicts',
-    merged: 'Merged with the latest file. Review the draft before saving.',
+    keepDisk: 'Use saved values for conflicts',
+    merged: 'Merged with the latest configuration. Review before saving.',
     legacyWarning:
       'Unchanged legacy values are preserved: {{fields}}. The service will use its existing normalization rules.',
     errors: {
+      sharedConsoleRequired:
+        'For shared PostgreSQL configuration, open Advanced configuration in the running gateway’s Web Console.',
       conflict:
-        'Configuration changed on disk. Reload and keep your changes, or discard them.',
+        'The saved configuration changed. Reload and keep your changes, or discard them.',
       validation: 'Check the configuration values and try again.',
-      readFailed:
-        'Could not read the configuration. Check file access and try again.',
+      readFailed: 'Could not read the configuration. Try again.',
       saveFailed:
-        'Could not save the configuration. Check file access and try again.',
+        'Could not confirm the save. Reload and check the configuration before retrying.',
       applyFailed: 'Could not apply the configuration. Try again.',
     },
     discard: 'Discard changes',
@@ -1162,7 +1165,7 @@ const en = {
     insecureOrigin:
       'This HTTP connection sends the Admin API Key in plaintext. Use HTTPS for remote access when possible.',
     adminKeyLabel: 'Admin API Key',
-    adminKeyPlaceholder: 'Enter auth.adminApiKey from config.json',
+    adminKeyPlaceholder: 'Enter your current Admin API Key',
     showKey: 'Show',
     hideKey: 'Hide',
     rememberKey: 'Remember on this device',
@@ -1172,8 +1175,29 @@ const en = {
     invalidKey:
       'Invalid Admin API Key, or auth.adminApiKey is not configured on the server.',
     sessionExpired: 'Session expired. Please sign in again.',
+    adminKeyRotated: 'Admin API Key rotated. Sign in with your new key.',
+    rotationDescription:
+      'Rotate the Admin API Key for all gateway replicas. Save the new key in your password manager before continuing. You will be signed out; Client API Keys are not changed.',
+    rotationCurrentKey: 'Current Admin API Key',
+    rotationNewKey: 'New Admin API Key',
+    rotationConfirmKey: 'Confirm new Admin API Key',
+    rotationAction: 'Rotate key',
+    rotationRequired: 'Enter your current and new keys.',
+    rotationMismatch: 'The new keys do not match.',
+    rotationIncorrectCurrent: 'The current Admin API Key is incorrect.',
+    rotationKeyHint:
+      'Use a random key of 32–256 characters with at least 12 distinct characters. Only A–Z, a–z, 0–9, hyphens and underscores are allowed.',
+    rotationKeyNotUnique:
+      'Use a different key from the current Admin API Key and your Client API Keys.',
+    rotationConflict:
+      'Configuration changed during the rotation. Confirm the current key and try again.',
+    rotationUnconfirmed:
+      'Could not confirm the change. Try signing in with the new key before retrying the rotation.',
+    rotationSecureRequired:
+      'Open the Web Console through HTTPS or a loopback address to rotate the key.',
+    rotationFailed: 'Could not rotate the Admin API Key.',
     setupHint:
-      'Find or set auth.adminApiKey in your gateway config.json (for Docker, inside the mounted /data volume).',
+      'For shared PostgreSQL, use the current key for your cluster. In file mode, check auth.adminApiKey in config.json (/data/config.json in Docker).',
     reloadConfig: 'Reload config',
     reloadingConfig: 'Reloading...',
     reloadedConfig: 'Reloaded',

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@jeffreycao/copilot-api",
-  "version": "2.10.28",
-  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) — unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
+  "version": "2.11.0",
+  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) \u2014 unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
   "keywords": [
     "ai-gateway",
     "desktop-app",
@@ -38,9 +38,13 @@
   "scripts": {
     "build": "tsdown && bun run build:web",
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
+    "build:native": "bun run build:web && bun run compile:native --conditions=copilot-api-single-node --outfile ./dist-native/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts",
+    "build:native:cluster": "bun run build:web && bun run compile:native --outfile ./dist-native/copilot-api-native-cluster ./src/main.ts ./src/lib/token-usage/worker.ts",
+    "compile:native": "bun compile --trim --root . --asset pages --asset dist/web --aot-allow-code-from-disk --compile-exec-argv=--use-system-ca",
+    "build:native:windows:medium": "bun -e \"if (process.platform !== 'win32') throw new Error('Windows only')\" && bun run build:native && icacls.exe ./dist-native/copilot-api-native.exe /setintegritylevel M /L",
     "build:web": "bun run --cwd desktop build:web",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
-    "lint": "eslint --cache",
+    "lint": "bun lint --no-script",
     "lint:all": "bun run lint && bun run --cwd desktop lint",
     "lint:desktop": "bun run --cwd desktop lint",
     "prepack": "bun run build",
@@ -49,11 +53,11 @@
     "start": "NODE_USE_SYSTEM_CA=1 NODE_ENV=production bun run ./src/main.ts",
     "start:web": "bun run build:web && bun run start start",
     "test:changed": "bun tests/run-changed-tests.ts",
-    "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests packages/core/tests packages/runtime/tests desktop/tests plugin",
-    "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/runtime test",
-    "typecheck": "tsc",
+    "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests packages/core/tests packages/cluster/tests packages/runtime/tests desktop/tests plugin",
+    "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/cluster test && bun run --cwd packages/runtime test",
+    "typecheck": "bun check",
     "typecheck:all": "bun run typecheck && bun run typecheck:packages && bun run --cwd desktop typecheck",
-    "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/runtime typecheck",
+    "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/cluster typecheck && bun run --cwd packages/runtime typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
   },
   "simple-git-hooks": {
@@ -61,7 +65,7 @@
   },
   "lint-staged": {
     "{*.{ts,tsx,js,mjs,cjs},!(desktop|plugin)/**/*.{ts,tsx,js,mjs,cjs}}": "bun run lint --fix",
-    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "eslint --config desktop/eslint.config.mjs --cache --cache-location desktop/.eslintcache --fix"
+    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "bun run --cwd desktop lint --fix"
   },
   "overrides": {
     "@hono/node-server": "^2.1.13",
@@ -87,11 +91,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@copilot-api/cluster": "workspace:*",
     "@copilot-api/core": "workspace:*",
     "@copilot-api/runtime": "workspace:*",
     "@eslint/js": "^9.39.5",
     "@opencode-ai/models": "0.0.85",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/proxy-from-env": "^1.0.4",
     "@types/winreg": "^1.2.36",
     "bumpp": "^10.4.1",
@@ -102,7 +107,9 @@
     "eslint-plugin-unused-imports": "^4.4.1",
     "globals": "^16.5.0",
     "happy-dom": "21.0.4",
+    "ioredis": "5.8.2",
     "lint-staged": "^16.4.0",
+    "postgres": "3.4.7",
     "prettier": "3.10.3",
     "prettier-plugin-packagejson": "^2.5.22",
     "simple-git-hooks": "^2.14.0",

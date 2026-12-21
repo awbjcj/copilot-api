@@ -3,22 +3,24 @@ import { z } from "zod"
 
 import {
   getExchangeRatePerUsd,
-  normalizeExchangeRates,
   parseConfiguredExchangeRates,
   sanitizeConfiguredExchangeRates,
   type ExchangeRatesConfig,
 } from "@copilot-api/core/currency"
-import { getApiKeyQuotaUsage } from "~/lib/auth/api-key-quota-runtime"
+import { createApiKeyQuotaUsageReader } from "~/lib/auth/api-key-quota-runtime"
 import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
   getExchangeRates,
+  getQuotaCurrencyError,
   readEditableConfigFromDisk,
   removeConfiguredApiKey,
   upsertConfiguredApiKey,
   writeConfigToDisk,
 } from "@copilot-api/runtime/config"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import { usesSharedConfig } from "@copilot-api/runtime/config/shared-config-context"
+import { adminKeyRotationRoutes } from "./admin-key-rotation"
 import {
   isApiKeyActive,
   normalizeApiKeyRecord,
@@ -50,7 +52,9 @@ function buildServerKeysConfig(): ServerKeysConfig {
   const config = readEditableConfigFromDisk()
   const auth = config.auth
   const adminApiKey =
-    typeof auth?.adminApiKey === "string" ? auth.adminApiKey.trim() : ""
+    !usesSharedConfig() && typeof auth?.adminApiKey === "string" ?
+      auth.adminApiKey.trim()
+    : ""
   const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
     apiKeys: normalizeApiKeyRecords(auth?.apiKeyConfigs)
@@ -73,11 +77,12 @@ function readManagedKeys(): Array<GatewayApiKeyConfig> {
 export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
   const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+  const readUsage = createApiKeyQuotaUsageReader()
   const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
     keys.map(async (key) => {
       let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
       try {
-        quotaUsage = await getApiKeyQuotaUsage(key)
+        quotaUsage = await readUsage(key)
       } catch (error) {
         if (key.quota) throw error
         quotaUsage = {
@@ -90,7 +95,9 @@ apiKeyUsageRoutes.get("/", async (c) => {
       return {
         id: key.id,
         ...quotaUsage,
-        ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
+        ...(key.rateLimit ?
+          { rateLimit: await getApiKeyRateLimitUsage(key) }
+        : {}),
       }
     }),
   )
@@ -100,6 +107,7 @@ apiKeyUsageRoutes.get("/", async (c) => {
 export const apiKeyAdminRoutes = new Hono()
 
 apiKeyAdminRoutes.route("/usage", apiKeyUsageRoutes)
+apiKeyAdminRoutes.route("/admin-key-rotation", adminKeyRotationRoutes)
 
 apiKeyAdminRoutes.get("/", (c) => {
   try {
@@ -240,6 +248,9 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
     )
   }
 
+  if (usesSharedConfig() && parsed.data.adminApiKey !== undefined)
+    return c.json({ error: { type: "use_admin_key_rotation" } }, 409)
+
   let parsedExchangeRates: ExchangeRatesConfig | null | undefined
   if (parsed.data.exchangeRates === null) {
     parsedExchangeRates = null
@@ -295,18 +306,11 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
 
       const nextConfig: AppConfig = { ...editableConfig, auth }
       if (parsedExchangeRates !== undefined) {
-        const effectiveNextRates = normalizeExchangeRates(
-          parsedExchangeRates ?? undefined,
+        const error = getQuotaCurrencyError(
+          auth.apiKeyConfigs,
+          parsedExchangeRates,
         )
-        const referencedKey = normalizeApiKeyRecords(auth.apiKeyConfigs).find(
-          (entry) =>
-            entry.quota?.currency
-            && getExchangeRatePerUsd(entry.quota.currency, effectiveNextRates)
-              === undefined,
-        )
-        if (referencedKey?.quota?.currency) {
-          return `Cannot remove currency '${referencedKey.quota.currency}' while it is used by an API key spending limit`
-        }
+        if (error) return error
         if (
           parsedExchangeRates === null
           || Object.keys(parsedExchangeRates).length === 0

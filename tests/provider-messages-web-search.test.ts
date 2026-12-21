@@ -63,7 +63,8 @@ const { messageRoutes } = await import("~/routes/messages/route")
 const { webSearchFlowDependencies } =
   await import("~/routes/messages/web-search/fulfill")
 const { state } = await import("@copilot-api/runtime/state")
-const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
+const { responsesUtilsDependencies } =
+  await import("~/services/execution/responses/utils")
 
 const originalCodexAccessToken = state.codexAccessToken
 const originalCodexAccountId = state.codexAccountId
@@ -694,7 +695,7 @@ describe("provider messages web_search", () => {
           toolContentSupportType: [],
         },
       },
-    } as ResolvedProviderConfig
+    }
 
     const app = createApp()
     const response = await app.request("/search/v1/messages", {

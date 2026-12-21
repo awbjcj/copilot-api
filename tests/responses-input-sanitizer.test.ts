@@ -5,7 +5,7 @@ import type { ResponseInputItem, ResponsesPayload } from "~/lib/types/responses"
 import {
   normalizeGuardianAgentMessages,
   sanitizeUnsupportedInputFields,
-} from "~/routes/responses/utils"
+} from "~/services/execution/responses/utils"
 
 describe("normalizeGuardianAgentMessages", () => {
   const createGuardianPayload = (): ResponsesPayload & {
@@ -182,14 +182,12 @@ describe("sanitizeUnsupportedInputFields", () => {
   })
 
   test("returns zero when input is missing or unsupported fields are absent", () => {
-    expect(
-      sanitizeUnsupportedInputFields({ model: "gpt-5.5" } as ResponsesPayload),
-    ).toBe(0)
+    expect(sanitizeUnsupportedInputFields({ model: "gpt-5.5" })).toBe(0)
     expect(
       sanitizeUnsupportedInputFields({
         input: [{ content: "hello", role: "user" }],
         model: "gpt-5.5",
-      } as ResponsesPayload),
+      }),
     ).toBe(0)
   })
 })
