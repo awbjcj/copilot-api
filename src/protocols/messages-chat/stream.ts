@@ -10,6 +10,7 @@ import {
   type AnthropicStreamState,
 } from "~/lib/types/anthropic"
 import { mapOpenAIStopReasonToAnthropic } from "./stop-reason"
+import { collectChatUsage, finishChatUsage } from "./usage"
 
 function isToolBlockOpen(state: AnthropicStreamState): boolean {
   if (!state.contentBlockOpen) {
@@ -32,12 +33,18 @@ export function translateChunkToAnthropicEvents(
 ): Array<AnthropicStreamEventData> {
   const events: Array<AnthropicStreamEventData> = []
 
+  if (chunk.copilot_usage?.total_nano_aiu != null) {
+    state.copilotUsage = { total_nano_aiu: chunk.copilot_usage.total_nano_aiu }
+  }
+  if (state.vsda && chunk.usage)
+    state.latestUsage = collectChatUsage(chunk.usage, state.latestUsage)
+
   if (chunk.choices.length === 0) {
     // Empty-choices chunks without usage are metadata-only events (e.g.
     // inference cost) that may arrive before the final usage chunk. Only
     // complete the pending message when usage is present; otherwise wait
     // for the usage chunk or the final stream flush.
-    if (chunk.usage) {
+    if (chunk.usage && !state.vsda) {
       completePendingMessage(state, events, chunk)
     }
     return events
@@ -45,6 +52,10 @@ export function translateChunkToAnthropicEvents(
 
   const choice = chunk.choices[0]
   const { delta } = choice
+
+  if (isToolBlockOpen(state) && delta.reasoning_opaque) {
+    state.deferredSignature = delta.reasoning_opaque
+  }
 
   handleMessageStart(state, events, chunk)
 
@@ -79,7 +90,11 @@ function completePendingMessage(
   if (chunk?.usage) {
     state.pendingMessageDelta.usage = getAnthropicUsageFromOpenAIChunk(chunk)
   }
+  if (state.vsda)
+    state.pendingMessageDelta.usage = finishChatUsage(state.latestUsage)
 
+  if (state.copilotUsage)
+    state.pendingMessageDelta.copilot_usage = state.copilotUsage
   events.push(state.pendingMessageDelta, {
     type: "message_stop",
   })
@@ -119,6 +134,22 @@ function handleFinish(
     }
 
     flushPendingToolCalls(state, events)
+    // Messages permits only one open block. Keep reasoning separate from both
+    // tool arguments and answer text, even when its signature arrives at finish.
+    if (state.deferredThinking) {
+      handleThinkingText(
+        { reasoning_text: state.deferredThinking },
+        state,
+        events,
+      )
+      closeThinkingBlockIfOpen(state, events, state.deferredSignature)
+    } else if (state.deferredSignature) {
+      handleReasoningOpaque(
+        { reasoning_opaque: state.deferredSignature },
+        events,
+        state,
+      )
+    }
     flushDeferredContent(state, events)
 
     state.pendingMessageDelta = {
@@ -129,7 +160,7 @@ function handleFinish(
       },
       usage: getAnthropicUsageFromOpenAIChunk(chunk),
     }
-    if (chunk.usage) {
+    if (chunk.usage && !state.vsda) {
       completePendingMessage(state, events, chunk)
     }
   }
@@ -144,6 +175,9 @@ function getAnthropicUsageFromOpenAIChunk(
   return {
     input_tokens: inputTokens,
     output_tokens: chunk.usage?.completion_tokens ?? 0,
+    ...(chunk.usage?.completion_tokens_details?.reasoning_tokens != null && {
+      reasoning_tokens: chunk.usage.completion_tokens_details.reasoning_tokens,
+    }),
     ...(chunk.usage?.prompt_tokens_details?.cache_creation_input_tokens
       !== undefined && {
       cache_creation_input_tokens: cacheCreationTokens,
@@ -287,7 +321,8 @@ function handleReasoningOpaqueInToolCalls(
   events: Array<AnthropicStreamEventData>,
   delta: Delta,
 ) {
-  if (state.contentBlockOpen && !isToolBlockOpen(state)) {
+  if (isToolBlockOpen(state)) return
+  if (state.contentBlockOpen) {
     events.push({
       type: "content_block_stop",
       index: state.contentBlockIndex,
@@ -481,17 +516,20 @@ function handleThinkingText(
   events: Array<AnthropicStreamEventData>,
 ) {
   const reasoningText =
-    delta.reasoning_text ?? delta.reasoning_content ?? delta.reasoning
+    state.vsda ?
+      delta.reasoning_text
+    : (delta.reasoning_text ?? delta.reasoning_content ?? delta.reasoning)
   if (reasoningText && reasoningText.length > 0) {
-    // compatible with copilot API returning content->reasoning_text->reasoning_opaque in different deltas
-    // this is an extremely abnormal situation, probably a server-side bug
-    // only occurs in the claude model, with a very low probability of occurrence
-    if (state.contentBlockOpen) {
-      delta.content = reasoningText
-      delta.reasoning_text = undefined
-      delta.reasoning_content = undefined
-      delta.reasoning = undefined
+    if (isToolBlockOpen(state)) {
+      state.deferredThinking = (state.deferredThinking ?? "") + reasoningText
       return
+    }
+    if (state.contentBlockOpen) {
+      events.push({
+        type: "content_block_stop",
+        index: state.contentBlockIndex++,
+      })
+      state.contentBlockOpen = false
     }
 
     if (!state.thinkingBlockOpen) {

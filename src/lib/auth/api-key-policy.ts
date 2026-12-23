@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono"
 
 import { forwardError } from "../http/error"
 import { requestContext } from "../http/request-context"
+import { recordVsdaAdmission } from "../http/vsda-metrics"
 import { getUsageWorker } from "~/lib/token-usage/runtime"
 import { getIsolatedApiKeyId } from "./request-auth"
 import { getApiKeyQuotaAdmission } from "./api-key-quota-runtime"
@@ -244,7 +245,9 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
   if (key?.rateLimit && isRateLimitedRequest(c.req.method, c.req.path)) {
     let decision: ApiKeyRateLimitDecision | null
     try {
+      const started = performance.now()
       decision = await acquireApiKeyRateLimit(key)
+      recordVsdaAdmission(performance.now() - started)
     } catch {
       return unavailableRateLimitResponse(c)
     }

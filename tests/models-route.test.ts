@@ -95,6 +95,7 @@ await mock.module("@copilot-api/runtime/auth/token", () => ({
 const { state } = await import("@copilot-api/runtime/state")
 const { googleRoutes } = await import("~/routes/google/route")
 const { modelRoutes } = await import("~/routes/models/route")
+const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { getModelMetadata } = await import("~/routes/models/model-metadata")
 const { providerModelRoutes } = await import("~/routes/provider/models/route")
 
@@ -352,6 +353,43 @@ afterEach(() => {
 })
 
 describe("model routes", () => {
+  test("only direct Copilot models can advertise VSDA features", async () => {
+    state.models = createCopilotModels(["claude-sonnet-5.6", "mapped"])
+    modelMappings = { "via-alias": "claude-sonnet-5.6", mapped: "other" }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
+    enabledProviders = ["custom"]
+    providerConfigs.custom = createProviderConfig(
+      "custom",
+      "https://custom.example",
+    )
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          data: [{ id: "chat", vsda: { version: 1, native_messages: true } }],
+        }),
+      ),
+    )
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/", createApp())
+    const response = await app.request("/v1/models", {
+      headers: { "x-vsda-protocol": "1" },
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("private, max-age=60")
+    const { data } = (await response.json()) as {
+      data: Array<Record<string, unknown>>
+    }
+    expect(
+      data.find((item) => item.id === "claude-sonnet-5-6")?.vsda,
+    ).toMatchObject({ version: 1 })
+    for (const id of ["via-alias", "mapped", "custom/chat"]) {
+      const item = data.find((entry) => entry.id === id)
+      expect(item).toBeDefined()
+      expect(item).not.toHaveProperty("vsda")
+    }
+  })
+
   test("filters Gemini discovery using Copilot's upstream and client model IDs", async () => {
     state.models = createCopilotModels([
       "claude-haiku-8.5",

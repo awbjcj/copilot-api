@@ -17,6 +17,11 @@ import { getCopilotEndpoints } from "~/lib/catalog/model-capabilities"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import { requestContext } from "~/lib/http/request-context"
 import {
+  applyVsdaResponsesControls,
+  checkVsdaParent,
+  resetVsdaAffinity,
+} from "../vsda"
+import {
   executeProviderResponses,
   providerResponsesHandlerDependencies,
 } from "./provider"
@@ -70,6 +75,7 @@ export const executeResponses = async (
   execution: ResponsesExecution,
   originalPayload: ResponsesPayload,
 ) => {
+  checkVsdaParent(originalPayload)
   return dispatchGeneration({
     client: "responses",
     requestedModel: originalPayload.model,
@@ -99,6 +105,7 @@ const handleResponsesForTarget = async (
   hasFallbackTargets = false,
 ): Promise<Response> => {
   if (payload.model !== requestedModel) {
+    resetVsdaAffinity()
     consola.debug(
       `Resolved model mapping: ${requestedModel} -> ${payload.model}`,
     )
@@ -113,6 +120,7 @@ const handleResponsesForTarget = async (
       )
     )
   if (providerModelAlias) {
+    resetVsdaAffinity()
     payload.model = providerModelAlias.model
     const response = await executeProviderResponses(execution, {
       payload,
@@ -164,6 +172,7 @@ const handleResponsesForTarget = async (
   )
   assertPersonalCopilotModelAvailable(selectedModel)
   payload.model = selectedModel?.id ?? payload.model
+  applyVsdaResponsesControls(payload, selectedModel)
   const normalizedReasoningEffort = normalizeResponsesReasoningEffort(
     payload,
     selectedModel?.capabilities?.supports?.reasoning_effort,
@@ -181,6 +190,7 @@ const handleResponsesForTarget = async (
     responsesUtilsDependencies.isResponsesApiWebSocketEnabled(),
   )
   if (plan.kind === "via-messages") {
+    resetVsdaAffinity()
     filterReasoningForTransport(payload, true)
     const messagesResponse = await execution.viaMessages({
       payload,
@@ -212,6 +222,7 @@ const handleResponsesForTarget = async (
 
   const responsesTransport = plan.endpoint.transport
   prepareNativeReasoning(payload, logger)
+  applyVsdaResponsesControls(payload, selectedModel, responsesTransport)
 
   const recordUsage = createCopilotTokenUsageRecorder({
     endpoint: "responses",

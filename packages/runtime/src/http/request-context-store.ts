@@ -28,6 +28,17 @@ export interface RequestContext {
   startTime: number
   userAgent: string
   sessionAffinity: string | undefined
+  vsda?: {
+    continuation?: "verified" | "pool"
+    nativeMessages?: boolean
+    nativeModel?: string
+    transport?: "messages" | "chat" | "responses-ws" | "responses-http"
+    effort?: string
+    thinking?: string
+    display?: string
+    maxTokens?: number
+    adjustment?: "forced-tool" | "output-limit" | "display-beta" | "unsupported"
+  }
   rootSessionId?: string
   isClaudeCode?: boolean
   safeguardsReview?: boolean

@@ -12,6 +12,7 @@ import type { Model } from "@copilot-api/core/types/models"
 
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
+import { recordVsdaTerminal } from "~/lib/http/vsda-metrics"
 import {
   streamGeneratedMessages,
   withoutMessagesSafeguards,
@@ -71,6 +72,7 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicStreamEventData,
   type AnthropicStreamState,
+  type AnthropicUsage,
   type CopilotUsage,
 } from "~/lib/types/anthropic"
 import {
@@ -79,11 +81,17 @@ import {
 } from "~/services/routing/translate-request"
 import { translateToAnthropic } from "~/protocols/messages-chat/translation"
 import { prepareMessagesApiPayload } from "~/services/execution/messages-preprocess"
+import { requestContext } from "~/lib/http/request-context"
+import {
+  applyVsdaResponsesControls,
+  recordVsdaChatControls,
+} from "~/services/execution/vsda"
 import {
   flushPendingAnthropicStreamEvents,
   translateChunkToAnthropicEvents,
   translateErrorToAnthropicErrorEvent,
 } from "~/protocols/messages-chat/stream"
+import { finishChatUsage } from "~/protocols/messages-chat/usage"
 
 const COPILOT_CONTEXT_CACHE_SYSTEM_MARKER_LIMIT = 2
 const COPILOT_CONTEXT_CACHE_NON_SYSTEM_MARKER_LIMIT = 1
@@ -171,6 +179,11 @@ export const handleWithChatCompletions = async (
       selectedModel?.capabilities.supports.reasoning_effort,
   })
   prepareCopilotChatCompletionsPayload(openAIPayload)
+  recordVsdaChatControls(
+    openAIPayload,
+    anthropicPayload.output_config?.effort,
+    selectedModel,
+  )
   const recordUsage = createCopilotUsageRecorder({
     endpoint: options.usageEndpoint ?? "chat_completions",
     fallbackSessionId: sessionId,
@@ -200,7 +213,10 @@ export const handleWithChatCompletions = async (
         response.copilot_usage?.total_nano_aiu,
       ),
     })
-    const anthropicResponse = translateToAnthropic(response)
+    const anthropicResponse = translateToAnthropic(
+      response,
+      !!requestContext.getStore()?.vsda,
+    )
     debugJson(logger, "Translated Anthropic response:", anthropicResponse)
     return c.json(anthropicResponse)
   }
@@ -214,6 +230,7 @@ export const handleWithChatCompletions = async (
   const produce: ProduceChatMessages = async (emit) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
+      vsda: !!requestContext.getStore()?.vsda,
       messageStartSent: false,
       messageCompleted: false,
       contentBlockIndex: 0,
@@ -236,12 +253,12 @@ export const handleWithChatCompletions = async (
         const chunk = JSON.parse(rawEvent.data) as ChatCompletionChunk
         recordChatCompletionFirstToken(chunk)
         if (chunk.usage || chunk.copilot_usage) {
-          usage = {
-            ...normalizeOpenAIUsage(chunk.usage),
+          usage = mergeAnthropicUsage(usage, {
+            ...(chunk.usage && normalizeOpenAIUsage(chunk.usage)),
             total_nano_aiu: normalizeOptionalToken(
               chunk.copilot_usage?.total_nano_aiu,
             ),
-          }
+          })
         }
         const events = translateChunkToAnthropicEvents(chunk, streamState, {
           omitTrailingThinkingSignature,
@@ -250,21 +267,44 @@ export const handleWithChatCompletions = async (
         for (const event of events) await emit(event)
       }
     } catch (error) {
-      logger.warn("Chat completions stream interrupted:", error)
+      if (streamState.vsda) {
+        recordVsdaTerminal("error")
+        delete streamState.pendingMessageDelta
+        logger.warn("Chat completions stream interrupted")
+      } else logger.warn("Chat completions stream interrupted:", error)
     }
+
+    if (streamState.vsda && streamState.latestUsage) {
+      const totals = finishChatUsage(streamState.latestUsage)
+      if (!totals.estimated) {
+        // Chat can report prompt, cache and output fields in separate frames.
+        // Use the same final cumulative snapshot as the rendered response.
+        usage = {
+          ...usage,
+          ...normalizeAnthropicUsage(totals),
+          cost: usage.cost,
+          total_tokens:
+            (streamState.latestUsage.prompt ?? 0) + totals.output_tokens,
+        }
+      }
+    }
+    // The translated Responses renderer closes on message_stop. Record usage
+    // before that event reaches the downstream lifecycle observer.
+    if (streamState.vsda) recordUsage(usage)
 
     for (const event of flushPendingAnthropicStreamEvents(streamState)) {
       await emit(event)
     }
 
     if (!streamState.messageCompleted) {
+      recordVsdaTerminal("error")
       logger.warn(
         "Chat completions stream ended without completion; sending error event",
       )
       await emit(translateErrorToAnthropicErrorEvent())
     }
 
-    recordUsage(usage)
+    if (!streamState.vsda) recordUsage(usage)
   }
   if (options.renderStream) return options.renderStream(produce)
 
@@ -326,6 +366,7 @@ export const handleWithResponsesApi = async (
       compactType: requestOptions.compactType,
     })
     ?? "http"
+  applyVsdaResponsesControls(responsesPayload, selectedModel, transport)
   const response = await messagesApiFlowDependencies.createResponses(
     responsesPayload,
     {
@@ -514,11 +555,12 @@ export const handleWithMessagesApi = async (
       let usage: UsageTokens = {}
       let messageStopSeen = false
       let errorSeen = false
+      let messageUsage: Partial<AnthropicUsage> = {}
 
       try {
         for await (const event of response) {
           const eventName = event.event
-          const data = event.data ?? ""
+          let data = event.data ?? ""
           if (data === "[DONE]") {
             break
           }
@@ -529,11 +571,18 @@ export const handleWithMessagesApi = async (
           const parsedEvent = parseAnthropicStreamEvent(data)
           recordAnthropicFirstToken(parsedEvent)
           if (parsedEvent?.type === "message_start") {
+            messageUsage = parsedEvent.message.usage
             usage = mergeAnthropicUsage(usage, {
               ...normalizeAnthropicUsage(parsedEvent.message.usage),
               ...normalizeCopilotUsage(parsedEvent.message.copilot_usage),
             })
           } else if (parsedEvent?.type === "message_delta") {
+            // The SDK consumes cumulative message_delta totals. Carry the
+            // start-only input and cache counters forward without summing.
+            if (parsedEvent.usage) {
+              messageUsage = { ...messageUsage, ...parsedEvent.usage }
+              data = JSON.stringify({ ...parsedEvent, usage: messageUsage })
+            }
             usage = mergeAnthropicUsage(usage, {
               ...normalizeAnthropicUsage(parsedEvent.usage),
               ...normalizeCopilotUsage(parsedEvent.copilot_usage),

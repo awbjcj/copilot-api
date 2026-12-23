@@ -93,7 +93,13 @@ export function createMessagesBackedResponsesResult(options: {
 export function translateAnthropicUsage(
   usage: AnthropicResponse["usage"] | undefined,
 ): ResponseUsage | null {
-  if (!usage) return null
+  if (
+    !usage
+    || usage.estimated
+    || usage.input_tokens == null
+    || usage.output_tokens == null
+  )
+    return null
 
   const cachedTokens = usage.cache_read_input_tokens ?? 0
   const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0
@@ -107,7 +113,9 @@ export function translateAnthropicUsage(
       cached_tokens: cachedTokens,
       ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {}),
     },
-    output_tokens_details: { reasoning_tokens: 0 },
+    ...(usage.reasoning_tokens != null && {
+      output_tokens_details: { reasoning_tokens: usage.reasoning_tokens },
+    }),
   }
 }
 

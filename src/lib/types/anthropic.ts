@@ -1,4 +1,5 @@
 // Anthropic API Types
+import type { ChatUsageSnapshot } from "./chat-completions"
 
 export interface AnthropicSafeguard {
   type: string
@@ -22,7 +23,7 @@ export interface AnthropicMessagesPayload {
   }
   max_tokens: number
   thinking?: {
-    type: "enabled" | "disabled" | "adaptive"
+    type: "enabled" | "disabled" | "adaptive" | "between_tools"
     budget_tokens?: number
     display?: string
   }
@@ -190,7 +191,10 @@ export type AnthropicWebSearchContentBlock =
   AnthropicServerToolUseBlock | AnthropicWebSearchToolResultBlock
 
 export interface AnthropicUsage {
+  /** The Chat route omitted required usage counts. Placeholder zeros cannot be billed. */
+  estimated?: true
   cost?: number
+  reasoning_tokens?: number
   input_tokens: number
   output_tokens: number
   cache_creation_input_tokens?: number
@@ -278,13 +282,7 @@ export interface AnthropicMessageDeltaEvent {
     stop_reason?: AnthropicResponse["stop_reason"]
     stop_sequence?: string | null
   }
-  usage?: {
-    cost?: number
-    input_tokens?: number
-    output_tokens: number
-    cache_creation_input_tokens?: number
-    cache_read_input_tokens?: number
-  }
+  usage?: Partial<AnthropicUsage> & Pick<AnthropicUsage, "output_tokens">
 }
 
 export interface AnthropicMessageStopEvent {
@@ -315,12 +313,17 @@ export type AnthropicStreamEventData =
 
 // State for streaming translation
 export interface AnthropicStreamState {
+  vsda?: boolean
+  latestUsage?: ChatUsageSnapshot
   messageStartSent: boolean
   messageCompleted: boolean
   contentBlockIndex: number
   contentBlockOpen: boolean
   thinkingBlockOpen: boolean
   pendingMessageDelta?: AnthropicMessageDeltaEvent
+  copilotUsage?: CopilotUsage
+  deferredThinking?: string
+  deferredSignature?: string
   deferredContent?: string
   toolCalls: {
     [openAIToolIndex: number]: {

@@ -13,6 +13,7 @@ import {
 import { isClaudeUserAgent } from "~/lib/catalog/claude-models"
 import { getReasoningEffortForModel } from "@copilot-api/runtime/config"
 import { normalizeSdkModelId } from "~/lib/catalog/models"
+import { applyVsdaMessagesControls } from "./vsda"
 
 import type {
   AnthropicAssistantContentBlock,
@@ -923,6 +924,8 @@ export const prepareMessagesApiPayload = (
   applyTopLevelCacheControl(payload)
   stripToolEagerInputStreaming(payload)
   filterAssistantThinkingBlocks(payload)
+  if (applyVsdaMessagesControls(payload, selectedModel, allowThinkingUpdates))
+    return
 
   // https://platform.claude.com/docs/en/build-with-claude/extended-thinking#extended-thinking-with-tool-use
   // Using tool_choice: {"type": "any"} or tool_choice: {"type": "tool", "name": "..."} will result in an error because these options force tool use, which is incompatible with extended thinking.

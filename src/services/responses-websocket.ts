@@ -4,6 +4,7 @@ import { getProxyForUrl } from "proxy-from-env"
 import { WebSocket } from "undici"
 
 import type { ResponsesStreamChunk } from "~/lib/http/responses-stream-event"
+import { recordVsdaSocket } from "~/lib/http/vsda-metrics"
 import { registerProcessCleanup } from "~/lib/process-cleanup"
 import type { PooledWebSocketConnection } from "~/lib/types/responses-websocket"
 import { createResponsesWebSocketInterruption } from "~/services/responses-websocket-interrupt"
@@ -233,6 +234,7 @@ const runPooledWebSocketRequest = async function* <
   options: PooledWebSocketStreamOptions<TChunk>,
 ): AsyncIterable<TChunk> {
   const { interruptSignal, poolKey } = request
+  const entered = performance.now()
   request.onSentPayload?.(undefined)
   if (interruptSignal?.aborted) return
   if (interruptSignal && getPooledWebSocketActiveRequestCount(poolKey) === 1) {
@@ -246,6 +248,7 @@ const runPooledWebSocketRequest = async function* <
   }
   throwIfAborted(request.signal)
   const previousEntry = websocketPool.get(poolKey)
+  const poolWaitMs = performance.now() - entered
   const reusableExisting =
     (
       getPooledWebSocketActiveRequestCount(poolKey) === 0
@@ -273,12 +276,14 @@ const runPooledWebSocketRequest = async function* <
   let terminalPendingAck = false
 
   try {
+    const connecting = performance.now()
     const websocket = await getReadyPooledWebSocket(
       poolKey,
       entry,
       pooled,
       options,
     )
+    const connectionMs = performance.now() - connecting
     throwIfAborted(request.signal)
     if (interruptSignal?.aborted) {
       reusable = true
@@ -317,6 +322,13 @@ const runPooledWebSocketRequest = async function* <
     )
     messageStream.start()
     websocket.send(message)
+    recordVsdaSocket(
+      message,
+      payload,
+      entry === reusableExisting,
+      poolWaitMs,
+      connectionMs,
+    )
     request.onSentPayload?.(payload)
     sent = { message, at: Date.now() }
     entry.interruption = interruption

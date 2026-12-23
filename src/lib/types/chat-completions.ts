@@ -2,6 +2,14 @@
 
 // Streaming types
 
+export interface ChatUsageSnapshot {
+  prompt?: number
+  completion?: number
+  read?: number
+  creation?: number
+  reasoning?: number
+}
+
 export interface ChatCompletionChunk {
   id: string
   object: "chat.completion.chunk"
@@ -22,11 +30,14 @@ export interface ChatCompletionChunk {
       cache_creation_input_tokens?: number
       cached_tokens?: number
     }
-    completion_tokens_details?: {
-      accepted_prediction_tokens: number
-      rejected_prediction_tokens: number
-    }
+    completion_tokens_details?: CompletionTokenDetails
   } | null
+}
+
+interface CompletionTokenDetails {
+  accepted_prediction_tokens?: number
+  rejected_prediction_tokens?: number
+  reasoning_tokens?: number
 }
 
 export interface Delta {
@@ -65,6 +76,7 @@ export interface ChatCompletionResponse {
   copilot_usage?: CopilotUsage | null
   system_fingerprint?: string
   usage?: {
+    completion_tokens_details?: CompletionTokenDetails
     cost?: number
     cost_in_usd_ticks?: number
     prompt_tokens: number

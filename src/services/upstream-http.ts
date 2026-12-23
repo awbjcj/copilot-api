@@ -2,6 +2,7 @@ import {
   UpstreamHeadersTimeoutError,
   UpstreamStreamInactivityTimeoutError,
 } from "~/lib/http/error"
+import { recordVsdaHttp } from "~/lib/http/vsda-metrics"
 
 export interface UpstreamHttpLifecycleOptions {
   clientSignal?: AbortSignal
@@ -23,6 +24,7 @@ export async function fetchUpstreamWithLifecycle(
     : lifecycle.signal
 
   try {
+    recordVsdaHttp(input, init.body)
     const response = await fetch(input, {
       ...init,
       signal,

@@ -27,6 +27,7 @@ import {
 } from "~/services/copilot/account-runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
+import { assertVsdaMessagesRoute } from "./vsda"
 import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
 import {
@@ -186,11 +187,13 @@ export async function executeMessages(
   execution.resetSafeguards()
   const requestedModel = anthropicPayload.model
   const personal = requestContext.getStore()?.apiKey?.copilotOnly === true
+  const controls = requestContext.getStore()?.vsda
+  if (controls?.nativeMessages) controls.nativeModel = requestedModel
   const requestedTargets =
     personal ? [requestedModel] : resolveMappedModelTargets(requestedModel)
   // The reviewer must honor its own model mapping, even for auto-like prompts.
   const review = requestContext.getStore()?.safeguardsReview === true
-  if (!personal && !review) {
+  if (!personal && !review && !controls?.nativeMessages) {
     const result = await tryMessagesSearch(
       execution,
       anthropicPayload,
@@ -262,6 +265,7 @@ export async function executeMessagesTarget(
     anthropicPayload.model = providerModelAlias.model
     setRequestUpstreamQuotaTarget(anthropicPayload.model)
   } else if (providerModelAlias) {
+    assertVsdaMessagesRoute("provider", anthropicPayload.model)
     if (personal) throw new Error("Invalid safeguards reviewer model")
     anthropicPayload.model = providerModelAlias.model
     const response = await execution.provider({
@@ -316,6 +320,7 @@ export async function executeMessagesTarget(
     !personal
     && !runtime.tokenBasedBilling
     && !dispatchOptions.preserveModel
+    && !requestContext.getStore()?.vsda
   ) {
     const tools = anthropicPayload.tools
     const noTools = !tools || tools.length === 0
@@ -362,7 +367,10 @@ export async function executeMessagesTarget(
   logger.debug("Extracted session ID:", sessionId)
 
   if (personal) await resolveRequestCopilotModels()
-  const selectedModel = findEndpointModel(anthropicPayload.model)
+  // Enforce the exact routed client ID before substituting the catalog's
+  // upstream spelling (for example claude-sonnet-5-6 -> claude-sonnet-5.6).
+  const routedModel = anthropicPayload.model
+  const selectedModel = findEndpointModel(routedModel)
   assertPersonalCopilotModelAvailable(selectedModel)
   anthropicPayload.model = selectedModel?.id ?? anthropicPayload.model
   appendClaudeContinuationMessage(anthropicPayload)
@@ -372,6 +380,10 @@ export async function executeMessagesTarget(
     allowWebSocket:
       compactType !== COMPACT_REQUEST && execution.isWebSocketEnabled(),
   })
+  assertVsdaMessagesRoute(
+    selectedModel ? endpoint.protocol : "unknown",
+    routedModel,
+  )
   const options = {
     subagentMarker,
     selectedModel,

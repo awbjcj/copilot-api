@@ -1,4 +1,5 @@
 import { requestContext } from "~/lib/http/request-context"
+import { recordVsdaFirst, recordVsdaTerminal } from "./vsda-metrics"
 import type { AnthropicStreamEventData } from "~/lib/types/anthropic"
 import type { ChatCompletionChunk } from "~/lib/types/chat-completions"
 import type { GoogleGenerateContentResponse } from "~/lib/types/google"
@@ -13,6 +14,20 @@ const nonempty = (value: unknown): value is string =>
 export function recordChatCompletionFirstToken(
   chunk: ChatCompletionChunk | null,
 ): void {
+  if (requestContext.getStore()?.vsda && chunk) {
+    for (const choice of chunk.choices ?? []) {
+      const delta = choice.delta
+      if (nonempty(delta?.reasoning_text)) recordVsdaFirst("summaryMs")
+      if (nonempty(delta?.content)) recordVsdaFirst("answerMs")
+      if (delta?.tool_calls?.some((tool) => nonempty(tool.function?.name)))
+        recordVsdaFirst("toolMs")
+      if (
+        choice.finish_reason === "length"
+        || choice.finish_reason === "content_filter"
+      )
+        recordVsdaTerminal("incomplete")
+    }
+  }
   const observer =
     requestContext.getStore()?.requestTiming
     ?? requestContext.getStore()?.pluginRequest
@@ -37,6 +52,30 @@ export function recordChatCompletionFirstToken(
 export function recordResponsesFirstToken(
   event: ResponseStreamEvent | null,
 ): void {
+  if (requestContext.getStore()?.vsda && event) {
+    switch (event.type) {
+      case "response.output_text.delta":
+        if (nonempty(event.delta)) recordVsdaFirst("answerMs")
+        break
+      case "response.reasoning_summary_text.delta":
+        if (nonempty(event.delta)) recordVsdaFirst("summaryMs")
+        break
+      case "response.output_item.added":
+        if (
+          (event.item?.type === "function_call"
+            || event.item?.type === "custom_tool_call")
+          && nonempty(event.item.name)
+        )
+          recordVsdaFirst("toolMs")
+        break
+      case "response.incomplete":
+        recordVsdaTerminal("incomplete")
+        break
+      case "response.failed":
+      case "error":
+        recordVsdaTerminal("error")
+    }
+  }
   const observer =
     requestContext.getStore()?.requestTiming
     ?? requestContext.getStore()?.pluginRequest
@@ -59,6 +98,31 @@ export function recordResponsesFirstToken(
 export function recordAnthropicFirstToken(
   event: AnthropicStreamEventData | null,
 ): void {
+  if (requestContext.getStore()?.vsda && event) {
+    if (event.type === "content_block_start") {
+      const block = event.content_block
+      if (block.type === "text" && nonempty(block.text))
+        recordVsdaFirst("answerMs")
+      if (block.type === "thinking" && nonempty(block.thinking))
+        recordVsdaFirst("summaryMs")
+      if (
+        (block.type === "tool_use" || block.type === "server_tool_use")
+        && nonempty(block.name)
+      )
+        recordVsdaFirst("toolMs")
+    } else if (event.type === "content_block_delta") {
+      const { delta } = event
+      if (delta.type === "text_delta" && nonempty(delta.text))
+        recordVsdaFirst("answerMs")
+      if (delta.type === "thinking_delta" && nonempty(delta.thinking))
+        recordVsdaFirst("summaryMs")
+    } else if (event.type === "error") recordVsdaTerminal("error")
+    else if (
+      event.type === "message_delta"
+      && event.delta?.stop_reason === "max_tokens"
+    )
+      recordVsdaTerminal("incomplete")
+  }
   const observer =
     requestContext.getStore()?.requestTiming
     ?? requestContext.getStore()?.pluginRequest

@@ -91,6 +91,46 @@ function trackLogStreams(): {
   }
 }
 
+test("VSDA drops raw handler debug logging even in verbose mode", async () => {
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-vsda-"))
+  process.env[LOG_DIR_ENV] = logDir
+  state.verbose = true
+  const app = new Hono()
+  app.use(traceIdMiddleware)
+  const logger = createHandlerLogger("vsda-test")
+  const serialize = mock(() => "PRIVATE")
+  app.post("/v1/messages", async (c) => {
+    logger.debug("header", "PRIVATE_HEADER")
+    debugJson(logger, "payload", { toJSON: serialize })
+    await debugJsonAsync(logger, "payload", () =>
+      Promise.resolve({ toJSON: serialize }),
+    )
+    logger.info("safe counter", 4)
+    return c.text("ok")
+  })
+  const res = await app.request("/v1/messages", {
+    method: "POST",
+    headers: { "x-vsda-protocol": "1" },
+  })
+  expect(res.status).toBe(200)
+  shutdownLoggerRuntime()
+  expect(serialize).not.toHaveBeenCalled()
+  await waitFor(() =>
+    fs
+      .readdirSync(logDir)
+      .some((name) =>
+        fs
+          .readFileSync(path.join(logDir, name), "utf8")
+          .includes("safe counter"),
+      ),
+  )
+  const logs = fs
+    .readdirSync(logDir)
+    .map((name) => fs.readFileSync(path.join(logDir, name), "utf8"))
+    .join("")
+  expect(logs).not.toContain("PRIVATE")
+})
+
 test("debugJson skips serialization when verbose logging is disabled", () => {
   state.verbose = false
 

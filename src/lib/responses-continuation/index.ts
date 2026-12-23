@@ -8,6 +8,7 @@ import type {
   ResponsesPayload,
 } from "~/lib/types/responses"
 import type { PooledWebSocketConnection } from "~/lib/types/responses-websocket"
+import { prepareVerifiedContinuation } from "./verified"
 
 type ContinuationItem = ResponseInputItem | ResponseOutputItem
 
@@ -37,7 +38,10 @@ const states = new WeakMap<PooledWebSocketConnection, ContinuationState>()
 
 // Trace affinity identifies the current agent, independently of its root group.
 export function getResponsesContinuationSession(): string | undefined {
-  return requestContext.getStore()?.sessionAffinity?.trim() || undefined
+  const context = requestContext.getStore()
+  if (context?.vsda && context.vsda.continuation !== "verified")
+    return undefined
+  return context?.sessionAffinity?.trim() || undefined
 }
 
 function getAnchor(item: ContinuationItem): ContinuationAnchor | undefined {
@@ -156,6 +160,16 @@ export function prepareResponsesContinuation<T extends ResponsesPayload>(
   forceFull: boolean,
   clientSignal?: AbortSignal,
 ) {
+  const context = requestContext.getStore()
+  if (context?.vsda) {
+    return prepareVerifiedContinuation(
+      payload,
+      connection,
+      forceFull,
+      clientSignal,
+      context,
+    )
+  }
   const previous = states.get(connection)
   const { input, previous_response_id: explicitPrevious } = payload
   const eligible =

@@ -1,4 +1,6 @@
 import { debugExecution } from "~/lib/logger"
+import { createHash } from "node:crypto"
+import { recordVsdaUsage } from "~/lib/http/vsda-metrics"
 import { currentAttempt } from "~/lib/http/attempt"
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
 import {
@@ -120,6 +122,12 @@ export function resolveTokenUsageSessionId(
   fallbackSessionId?: string | null,
 ): string {
   const store = requestContext.getStore()
+  // Keep grouping for the usage viewer without persisting a wire header.
+  if (store?.vsda && store.sessionAffinity)
+    return createHash("sha256")
+      .update("usage:" + store.sessionAffinity)
+      .digest("hex")
+      .slice(0, 32)
   return (
     store?.sessionAffinity?.trim()
     || store?.rootSessionId?.trim()
@@ -240,6 +248,7 @@ export function recordTokenUsageEvent(input: TokenUsageEventInput): void {
     context.apiKeyUsageIds.add(usageId)
   }
   context?.rateLimitLease?.settleTokens(event.total_tokens)
+  recordVsdaUsage(event)
   debugExecution("execution.usage", {
     traceId: event.trace_id,
     requestId: event.request_id,

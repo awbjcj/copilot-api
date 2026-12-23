@@ -13,6 +13,7 @@ import {
   type RequestTiming,
 } from "./request-context"
 import { debugExecution } from "../logger"
+import { finishVsdaTrace, countVsdaBytes } from "./vsda-metrics"
 import { enqueueTokenUsageTiming } from "../token-usage/store"
 
 const TRACKED =
@@ -98,7 +99,7 @@ export function requestEventsMiddleware(
       id: timing.id,
       traceId: store.traceId,
       userAgent: store.userAgent,
-      sessionId: store.sessionAffinity?.trim() || null,
+      sessionId: store.vsda ? null : store.sessionAffinity?.trim() || null,
       path: c.req.path,
       port,
       startedAt: Date.now(),
@@ -111,6 +112,7 @@ export function requestEventsMiddleware(
     const finish = (outcome: GatewayPluginEvents["request.end"]["outcome"]) => {
       const finished = finishTiming(outcome)
       if (!finished) return
+      finishVsdaTrace(store, finished.outcome, finished.durationMs, status)
       debugExecution("execution.end", {
         traceId: info.traceId,
         requestId: info.id,
@@ -197,6 +199,7 @@ export function requestEventsMiddleware(
               reader.releaseLock()
               return
             }
+            if (store.vsda) countVsdaBytes(store, result.value.byteLength)
             controller.enqueue(result.value)
           } catch (error) {
             finish("error")

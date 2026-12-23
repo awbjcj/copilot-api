@@ -249,7 +249,7 @@ export const debugLazy = (
   logger: DebugLogger,
   factory: () => [unknown, ...Array<unknown>],
 ): void => {
-  if (!state.verbose) {
+  if (!state.verbose || requestContext.getStore()?.vsda) {
     return
   }
 
@@ -269,7 +269,7 @@ export const debugJsonAsync = async (
   label: string,
   factory: AsyncDebugValueFactory,
 ): Promise<void> => {
-  if (!state.verbose) {
+  if (!state.verbose || requestContext.getStore()?.vsda) {
     return
   }
 
@@ -295,9 +295,12 @@ export const createHandlerLogger = (name: string): ConsolaInstance => {
 
   instance.addReporter({
     log(logObj) {
+      const context = requestContext.getStore()
+      // Some legacy debug call sites include beta headers, session identifiers
+      // and provider payloads. VSDA has a dedicated content-free info stream.
+      if (context?.vsda && logObj.level >= 4) return
       initializeLoggerRuntime()
 
-      const context = requestContext.getStore()
       const traceId = context?.traceId
       const date = logObj.date
       const dateKey = date.toLocaleDateString("sv-SE")
@@ -330,7 +333,7 @@ export function debugExecution(
   event: "execution.attempt" | "execution.usage" | "execution.end",
   fields: Record<string, string | number | boolean | null | undefined>,
 ): void {
-  if (!state.verbose) return
+  if (!state.verbose || requestContext.getStore()?.vsda) return
 
   // The gateway can import this module before the CLI sets the log level.
   executionLogger ??= createHandlerLogger("execution")

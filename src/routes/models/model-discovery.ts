@@ -11,6 +11,8 @@ import {
 } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import {
   getConfig,
+  isMessagesApiEnabled,
+  isResponsesApiWebSocketEnabled,
   getModelMappings,
   getRawProviderConfig,
   listEnabledProviders,
@@ -100,12 +102,35 @@ function normalizeModelCapabilities<T extends { capabilities?: unknown }>(
 
 export function normalizeCopilotModel(model: Model): ClientModel {
   const clientId = toClientModelId(model.id)
+  const request = requestContext.getStore()
+  const negotiated =
+    request?.vsda
+    && (request.apiKey?.copilotOnly
+      || !Object.hasOwn(getModelMappings(), clientId))
+  const nativeMessages =
+    !!negotiated
+    && model.supported_endpoints?.includes("/v1/messages") === true
+    && isMessagesApiEnabled()
   return {
     claude_model_id: `${clientId}[1m]`,
     ...withModelDisplayName(
       normalizeModelCapabilities(model),
       GITHUB_COPILOT_PROVIDER,
     ),
+    ...(negotiated && {
+      vsda: {
+        version: 1,
+        native_messages: nativeMessages,
+        verified_continuation:
+          model.supported_endpoints?.includes("ws:/responses") === true
+          && isResponsesApiWebSocketEnabled(),
+        inline_tools:
+          nativeMessages && model.capabilities.supports.tool_calls === true,
+        thinking_updates:
+          nativeMessages
+          && model.capabilities.supports.adaptive_thinking === true,
+      },
+    }),
     id: clientId,
     object: "model",
     type: "model",
@@ -214,6 +239,8 @@ function normalizeProviderModel(
 
   return {
     ...withModelDisplayName(model, provider),
+    // A provider's arbitrary catalog metadata cannot grant gateway features.
+    ...(requestContext.getStore()?.vsda && { vsda: undefined }),
     id,
     object: getStringField(model, "object") ?? "model",
     type: getStringField(model, "type") ?? "model",
@@ -492,6 +519,7 @@ function cloneMappedClientModel(
   const sourceId = getModelSourceId(target) ?? target.id
   return {
     ...target,
+    ...(requestContext.getStore()?.vsda && { vsda: undefined }),
     id: alias,
     display_name: alias,
     is_model_mapping: true,

@@ -1,5 +1,6 @@
 import type { ToolContentSupportType } from "@copilot-api/core/types/config"
 import type { Model } from "@copilot-api/core/types/models"
+import { collectChatUsage, finishChatUsage } from "./usage"
 
 import {
   type ChatCompletionResponse,
@@ -665,6 +666,7 @@ function translateParallelToolCalls(
 
 export function translateToAnthropic(
   response: ChatCompletionResponse,
+  vsda = false,
 ): AnthropicResponse {
   // Merge content from all choices
   const assistantContentBlocks: Array<AnthropicAssistantContentBlock> = []
@@ -674,7 +676,9 @@ export function translateToAnthropic(
   for (const choice of response.choices) {
     const textBlocks = getAnthropicTextBlocks(choice.message.content)
     const thinkBlocks = getAnthropicThinkBlocks(
-      getOpenAIReasoningText(choice.message),
+      vsda ?
+        choice.message.reasoning_text
+      : getOpenAIReasoningText(choice.message),
       choice.message.reasoning_opaque,
     )
     const toolUseBlocks = getAnthropicToolUseBlocks(choice.message.tool_calls)
@@ -695,7 +699,13 @@ export function translateToAnthropic(
     content: assistantContentBlocks,
     stop_reason: mapOpenAIStopReasonToAnthropic(stopReason),
     stop_sequence: null,
-    usage: mapOpenAIChatCompletionUsage(response),
+    usage:
+      vsda ?
+        finishChatUsage(collectChatUsage(response.usage))
+      : mapOpenAIChatCompletionUsage(response),
+    ...(response.copilot_usage?.total_nano_aiu != null && {
+      copilot_usage: { total_nano_aiu: response.copilot_usage.total_nano_aiu },
+    }),
   }
 }
 
@@ -707,6 +717,10 @@ function mapOpenAIChatCompletionUsage(
   const cachedTokens = promptDetails?.cached_tokens ?? 0
   const cacheCreationTokens = promptDetails?.cache_creation_input_tokens ?? 0
   const usage: AnthropicResponse["usage"] = {
+    ...(response.usage?.completion_tokens_details?.reasoning_tokens != null && {
+      reasoning_tokens:
+        response.usage.completion_tokens_details.reasoning_tokens,
+    }),
     input_tokens: Math.max(
       0,
       promptTokens - cachedTokens - cacheCreationTokens,

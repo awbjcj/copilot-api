@@ -3,6 +3,8 @@ import { Hono } from "hono"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"
+import { traceIdMiddleware } from "~/lib/http/trace"
+import { vsdaSnapshot } from "~/lib/http/vsda-metrics"
 
 import type {
   AnthropicMessagesPayload,
@@ -847,6 +849,249 @@ test("Copilot Chat Completions payload preparation marks two system and latest n
       },
     },
   ])
+})
+
+test("VSDA settles split Chat usage exactly as rendered and never persists the affinity", async () => {
+  const base = {
+    id: "chat-usage",
+    created: 1,
+    model: "gemini-test",
+    object: "chat.completion.chunk",
+    choices: [],
+  }
+  const chunks = [
+    {
+      ...base,
+      choices: [
+        {
+          index: 0,
+          delta: { content: "answer" },
+          finish_reason: "stop",
+          logprobs: null,
+        },
+      ],
+      usage: { prompt_tokens: 100 },
+    },
+    { ...base, usage: { prompt_tokens_details: { cached_tokens: 70 } } },
+    {
+      ...base,
+      usage: {
+        completion_tokens: 20,
+        completion_tokens_details: { reasoning_tokens: 8 },
+      },
+    },
+    { ...base, copilot_usage: { total_nano_aiu: 99 } },
+  ]
+  createChatCompletions.mockImplementationOnce(
+    () =>
+      Promise.resolve(
+        createChatCompletionsStream([
+          ...chunks.map((c) => JSON.stringify(c)),
+          "[DONE]",
+        ]),
+      ) as unknown as Promise<ChatCompletionResponse>,
+  )
+  const session = "verified." + "ca".repeat(16)
+  let recordedAtStop: number | undefined
+  const app = new Hono()
+  app.use(traceIdMiddleware)
+  let context: ReturnType<typeof requestContext.getStore>
+  app.post("/v1/responses", (c) => {
+    context = requestContext.getStore()
+    return handleWithChatCompletions(
+      c,
+      {
+        model: base.model,
+        stream: true,
+        max_tokens: 128,
+        messages: [{ role: "user", content: "test" }],
+      },
+      {
+        logger,
+        requestId: "req",
+        usageEndpoint: "responses",
+        renderStream: (produce) =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              async start(controller) {
+                await produce((event) => {
+                  if (event.type === "message_stop")
+                    recordedAtStop = vsdaSnapshot(context)?.settlements
+                  controller.enqueue(
+                    new TextEncoder().encode(
+                      `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+                    ),
+                  )
+                  return Promise.resolve()
+                })
+                controller.close()
+              },
+            }),
+          ),
+      },
+    )
+  })
+  const response = await app.request("/v1/responses", {
+    method: "POST",
+    headers: { "x-vsda-protocol": "1", "x-vsda-session": session },
+  })
+  const delta = parseSseEvents(await response.text()).find(
+    (e) => e.event === "message_delta",
+  )
+  const usage = {
+    input_tokens: 30,
+    cache_read_input_tokens: 70,
+    output_tokens: 20,
+  }
+  expect(JSON.parse(delta!.data)).toMatchObject({
+    usage: { ...usage, reasoning_tokens: 8 },
+    copilot_usage: { total_nano_aiu: 99 },
+  })
+  const saved = await getTokenUsageEventsPage({
+    page: 1,
+    pageSize: 10,
+    period: "today",
+  })
+  expect(saved.items).toHaveLength(1)
+  expect(saved.items[0]).toMatchObject({
+    ...usage,
+    total_tokens: 120,
+    total_nano_aiu: 99,
+  })
+  expect(JSON.stringify(saved.items)).not.toContain(session)
+  expect(recordedAtStop).toBe(1)
+  expect(vsdaSnapshot(context)).toMatchObject({
+    inputTokens: 100,
+    cacheReadTokens: 70,
+    outputTokens: 20,
+    nanoAiu: 99,
+  })
+})
+
+test("VSDA reports a corrupt tail instead of releasing a pending tool finish", async () => {
+  const chat = {
+    id: "chat-tool",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "gemini-test",
+  }
+  const frame = JSON.stringify({
+    ...chat,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "tool_calls",
+        logprobs: null,
+        delta: {
+          tool_calls: [
+            {
+              id: "call_a",
+              index: 0,
+              type: "function",
+              function: { name: "do_it", arguments: "{}" },
+            },
+          ],
+        },
+      },
+    ],
+  })
+  createChatCompletions.mockImplementationOnce(
+    () =>
+      Promise.resolve(
+        createChatCompletionsStream([frame, "{malformed"]),
+      ) as unknown as Promise<ChatCompletionResponse>,
+  )
+  const app = new Hono()
+  app.use(traceIdMiddleware)
+  let context: ReturnType<typeof requestContext.getStore>
+  app.post("/v1/messages", (c) => {
+    context = requestContext.getStore()
+    return handleWithChatCompletions(
+      c,
+      {
+        model: chat.model,
+        stream: true,
+        max_tokens: 128,
+        messages: [{ role: "user", content: "test" }],
+      },
+      { logger, requestId: "req" },
+    )
+  })
+  const response = await app.request("/v1/messages", {
+    method: "POST",
+    headers: { "x-vsda-protocol": "1" },
+  })
+  const events = parseSseEvents(await response.text()).map((e) => e.event)
+  expect(events).not.toContain("message_stop")
+  expect(events.at(-1)).toBe("error")
+  expect(vsdaSnapshot(context)?.terminal).toBe("error")
+})
+
+test("Messages SSE carries start-only cache fields into the final cumulative usage and respects explicit zeros", async () => {
+  const frames = [
+    {
+      type: "message_start",
+      message: {
+        id: "msg-test",
+        role: "assistant",
+        type: "message",
+        content: [],
+        model: "claude-sonnet-4.6",
+        usage: {
+          input_tokens: 30,
+          cache_read_input_tokens: 70,
+          cache_creation_input_tokens: 7,
+          output_tokens: 0,
+        },
+      },
+    },
+    {
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+      usage: { output_tokens: 20, cache_creation_input_tokens: 0 },
+      copilot_usage: { total_nano_aiu: 99 },
+    },
+    { type: "message_stop" },
+  ]
+  createMessages.mockImplementationOnce(() =>
+    Promise.resolve(
+      createMessagesStream(
+        frames.map((frame) => ({
+          event: frame.type,
+          data: JSON.stringify(frame),
+        })),
+      ) as unknown as CreateMessagesReturn,
+    ),
+  )
+  const app = new Hono()
+  app.post("/", (c) =>
+    handleWithMessagesApi(
+      c,
+      {
+        model: "claude-sonnet-4.6",
+        stream: true,
+        max_tokens: 128,
+        messages: [{ role: "user", content: "hello" }],
+      },
+      { logger, requestId: "request-1" },
+    ),
+  )
+  const response = await app.request("/", { method: "POST" })
+  const events = parseSseEvents(await response.text())
+  expect(events.map((e) => e.event)).toEqual([
+    "message_start",
+    "message_delta",
+    "message_stop",
+  ])
+  expect(JSON.parse(events[1].data)).toMatchObject({
+    usage: {
+      input_tokens: 30,
+      cache_read_input_tokens: 70,
+      cache_creation_input_tokens: 0,
+      output_tokens: 20,
+    },
+    copilot_usage: { total_nano_aiu: 99 },
+  })
 })
 
 test("messages Messages flow records Copilot AIU from streaming message delta", async () => {

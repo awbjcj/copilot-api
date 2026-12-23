@@ -204,3 +204,12 @@ Provider 管理支持在保存和删除时校验配置版本。
 内置 Codex 和 GitHub Copilot provider 的流式请求走上游 WebSocket 时，可复用同一连接上最近一次完整成功的 response，或受支持的中断检查点。优先使用不透明锚点：思考项的 `encrypted_content`，或工具调用的类型及 `call_id`。只有响应没有可用的不透明锚点，且最后一项为非空纯文本助手消息时，才使用该消息文本的 SHA-256 hash 兜底。锚点以 `response.output_item.done` 为准；终态输出只补齐缺失项。下轮请求仍从 input 尾部向前匹配不透明锚点；文本锚点只比较最后一条 `role: "assistant"` 消息，不向更早的文本查找。字符串和文本块统一为相同文本后比较，不去除空白。匹配成功后，跳过紧接着的助手内容，从下一条非助手内容（如用户消息或客户端工具结果）开始发送增量，并带上 `previous_response_id`。不保存助手文本或 item 数量，只保存 response ID、对应锚点和最新 input 压缩检查点的 hash。客户端可以使用 HTTP 接入；该优化仅作用于上游 WebSocket，走 HTTP 上游的请求保持原样。
 
 锚点缺失或不匹配、没有新增 input、重新连接或压缩检查点变化时，均发送完整 input。最新完整响应没有可用锚点时，会清除旧检查点。客户端未收到的响应（例如已取消、但仍在该连接上完成的请求），或因中断以外的原因以 `incomplete` 结束的响应，同样会清除旧检查点，因为只能从该连接上最新的 response 续接。中断响应只有在 `status` 为 `incomplete` 且 `incomplete_details.reason` 为 `interrupted` 时，才可保存自身的 ID 和锚点。锚点不校验更早的历史；修改或重排历史后，需要显式传入 `previous_response_id: null` 或新建会话。自动续接 ID 被拒绝且尚未向客户端转发 response 事件时，最多用完整 input 重试一次；客户端显式传入的 response ID 保持不变。参见 [OpenAI WebSocket 续接协议](https://developers.openai.com/api/docs/guides/websocket-mode#how-continuation-works)。
+
+### VSDA Deep Agent
+
+受信任的 VSDA 服务端可发送 `x-vsda-protocol: 1` 请求第 1 版协议。请使用普通客户端凭据，此请求头不会授予任何权限。调用 `GET /v1/models` 时，检查响应中回显的协议版本和直连 Copilot 模型的 `vsda` 字段。模型别名和第三方提供商无法启用这些功能。个人模型目录使用 `no-store`。这些字段反映网关的路由和转发能力，仍需单独验证上游是否接受。
+
+- 向 `POST /v1/responses` 发送完整历史并设置 `store: false`。默认省略会话头。可选的 `x-vsda-session` 由 `pool.` 或 `verified.` 加 32 位小写十六进制字符组成。服务端按凭据、账户、对话、分支、智能体和模型隔离标识。仅复用连接时始终发送完整输入。
+- 验证模式取代上文的通用锚点匹配。只有同一连接上存在完整的上次响应，且请求设置、先前输入、重放输出及工具结果 ID 全部匹配时，才能续接。编辑历史、缺少验证信息或取消请求后会发送完整输入。只有网关可以选择父响应。如果上游找不到父响应，且还没有事件发给客户端，网关最多用完整输入重试一次。
+- 使用已协商的 Claude 内联工具或思考进度更新时，向 `POST /v1/messages` 发送 `x-vsda-native: messages`。如果选定的原生路由不可用，网关会拒绝请求，防止向其他路由转发这些内容块。
+- 网关会在 `x-vsda-*` 响应头中返回可用的实际设置。用 `x-trace-id` 关联 `copilot-wire` 发送和结束日志。每条记录对应一次请求或一次上游发送。首个思考事件可能早于可见回答。

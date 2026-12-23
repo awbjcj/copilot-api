@@ -18,6 +18,9 @@ export const modelRoutes = new Hono()
 
 modelRoutes.get("/", async (c) => {
   try {
+    c.header("Vary", "x-vsda-protocol", { append: true })
+    if (requestContext.getStore()?.vsda)
+      c.header("Cache-Control", "private, max-age=60")
     if (requestContext.getStore()?.apiKey?.copilotOnly) {
       c.header("Cache-Control", "no-store")
       return createModelListResponse(c, await getPersonalCopilotModelRecords())

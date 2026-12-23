@@ -1019,6 +1019,51 @@ describe("messages handler orchestration", () => {
     ])
   })
 
+  test("native VSDA features preserve a Claude catalog ID through SDK normalization", async () => {
+    selectedModel = {
+      id: "claude-sonnet-5.6",
+      supported_endpoints: ["/v1/messages"],
+    }
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/v1/messages", handleCompletion)
+    const response = await app.request("/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-vsda-protocol": "1",
+        "x-vsda-native": "messages",
+      },
+      body: JSON.stringify(createPayload({ model: "claude-sonnet-5-6" })),
+    })
+    expect(response.status).toBe(200)
+    expect(findEndpointModel).toHaveBeenCalledWith("claude-sonnet-5-6")
+    expect(handleWithMessagesApi.mock.calls[0][1].model).toBe(
+      "claude-sonnet-5.6",
+    )
+  })
+
+  test("does not classify a VSDA request with a beta and no tools as Claude Code warmup", async () => {
+    selectedModel = {
+      id: "original-model",
+      supported_endpoints: ["/v1/messages"],
+    }
+    const response = await createApp().request("/", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "anthropic-beta": "thinking-display-updates-2026-08-18",
+        "x-vsda-protocol": "1",
+      },
+      body: JSON.stringify(
+        createPayload({ thinking: { type: "adaptive", display: "updates" } }),
+      ),
+    })
+    expect(response.status).toBe(200)
+    expect(findEndpointModel).toHaveBeenCalledWith("original-model")
+    expect(handleWithMessagesApi).toHaveBeenCalledTimes(1)
+  })
+
   test("uses native Claude subagent headers for warmup and selected-flow context", async () => {
     selectedModel = {
       id: "messages-model",
