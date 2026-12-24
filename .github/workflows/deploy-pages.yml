@@ -27,8 +27,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Forks without Pages can verify both languages without publishing installers.
+  fork-preview:
+    if: github.event.repository.fork && !github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Check the offline website preview
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: |
+          bun run build:website
+          bun run --cwd website typecheck
+          WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests
+
   deploy:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      (!github.event.repository.fork || github.event.repository.has_pages) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
