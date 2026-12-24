@@ -14,7 +14,8 @@ process.env.COPILOT_API_HOME = mkdtempSync(
 )
 process.env.COPILOT_API_SQLITE_DB_PATH = ":memory:"
 
-const { chatCompletionsHandlerDependencies, handleCompletion } =
+const { completionRoutes } = await import("~/routes/chat-completions/route")
+const { chatCompletionsHandlerDependencies } =
   await import("~/routes/chat-completions/handler")
 const { closeUsageStore, getTokenUsageEventsPage } =
   await import("~/lib/token-usage")
@@ -286,8 +287,41 @@ test("native chat completions forwards malformed tools unchanged", async () => {
   expect(forwarded).toEqual(malformed)
 })
 
+test("direct VSDA chat reports the controls sent after GPT token normalization", async () => {
+  createChatCompletions.mockResolvedValueOnce(
+    streamChunks([{ data: "[DONE]" }]),
+  )
+  const response = await requestCompletion(
+    { reasoning_effort: "low", max_tokens: 256 },
+    { "x-vsda-protocol": "1" },
+  )
+  await response.text()
+  expect(response.status).toBe(200)
+  expect(createChatCompletions.mock.calls[0][0]).toMatchObject({
+    reasoning_effort: "low",
+    max_completion_tokens: 256,
+  })
+  expect(response.headers.get("x-vsda-transport")).toBe("chat")
+  expect(response.headers.get("x-vsda-effort")).toBe("low")
+  expect(response.headers.get("x-vsda-max-tokens")).toBe("256")
+})
+
+test("direct VSDA chat rejects invalid effort before contacting Copilot", async () => {
+  createChatCompletions.mockResolvedValueOnce(
+    streamChunks([{ data: "[DONE]" }]),
+  )
+  const response = await requestCompletion(
+    { model: "gemini-test", reasoning_effort: "invalid" },
+    { "x-vsda-protocol": "1" },
+  )
+  expect(response.status).toBe(400)
+  expect(response.headers.get("x-vsda-adjustment")).toBe("unsupported")
+  expect(createChatCompletions).not.toHaveBeenCalled()
+})
+
 const requestCompletion = async (
   body: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
 ): Promise<Response> => {
   const app = new Hono()
   app.use(traceIdMiddleware)
@@ -296,10 +330,10 @@ const requestCompletion = async (
     requestTiming = requestContext.getStore()?.requestTiming
     await next()
   })
-  app.post("/v1/chat/completions", handleCompletion)
+  app.route("/v1/chat/completions", completionRoutes)
   return app.request("/v1/chat/completions", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({
       messages: [{ role: "user", content: "hello" }],
       model: "gpt-test",

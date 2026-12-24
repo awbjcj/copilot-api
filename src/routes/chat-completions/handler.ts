@@ -31,6 +31,7 @@ import type {
 } from "~/lib/types/chat-completions"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
+import { recordVsdaChatControls } from "~/services/execution/vsda"
 import { dispatchGeneration } from "~/services/routing/dispatch"
 import { withUpstreamResponseHeaders } from "~/services/upstream-failover"
 
@@ -120,6 +121,8 @@ async function handleCompletionForTarget(
     }
     delete payload.max_tokens
   }
+
+  recordVsdaChatControls(payload, undefined, selectedModel)
 
   // not support subagent marker for now , set sessionId = getUUID(requestId)
   const requestId = generateRequestIdFromPayload(payload)
