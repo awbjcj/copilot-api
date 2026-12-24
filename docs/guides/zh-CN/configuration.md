@@ -60,7 +60,7 @@
 ### 访问密钥
 
 - **auth.apiKeyConfigs：** 客户端网关 Key 的配置数组。每个对象包含固定的 `id` 和 `key`，可选 `name`、`enabled`、`expiresAt`、`allowedModels`、`quota`。默认启用、无过期时间、允许调用全部模型、无额度限制。`allowedModels: []` 禁止调用任何模型。模型请求转发前，网关用 `codex/*` 等规则检查映射后的实际 `provider/model`。模型目录可以包含该 Key 无权调用的模型。请求使用 `x-api-key` 或 `Authorization: Bearer`。
-- **auth.isolateApiKeyUsage：** 默认 `false`，普通 Key 可查看全部用量和历史数据。在 Desktop 的 API Keys 页开启后，每个 Key 只能查看自己的用量，网页端隐藏订阅额度页，订阅额度接口对普通 Key 返回 403。修改后刷新网页即可更新显示。Admin 用量查询和各 Key 的金额记账不受影响。
+- **auth.isolateApiKeyUsage：** PostgreSQL 共享配置强制隔离；即使旧配置或导入的文档写了 `false`，也无法关闭。单机文件模式默认关闭，仍可在 API Keys 页面修改。开启后，每个普通 Key 只能查看自己的用量，网页端隐藏订阅额度页，订阅额度接口对普通 Key 返回 403。修改后刷新网页即可更新显示。Admin 用量查询和各 Key 的金额记账不受影响。
 
 - **auth.adminApiKey：** 管理接口专用的密钥，只能用于 `/admin/*`。若未配置，服务会在启动时自动生成一个随机 key，并回写到 `config.json`。它同样使用 `x-api-key` 或 `Authorization: Bearer` 这两种头，但普通 `auth.apiKeyConfigs` 不能访问 `/admin/*`。
 
@@ -85,7 +85,7 @@
   - `accountStrategy`：用于 `providers.github-copilot`、`providers.codex` 和 `providers.xai` 下保存的 OAuth 账号。默认值 `"default"` 使用手动选中的账号。登录后，可在相应 provider 配置中加入 `"accountStrategy": "session-balanced"`。网关优先按根会话 ID 分配账号，其次使用会话亲和 ID。两者都没有时，继续使用手动选中的账号。GitHub Copilot 的启动参数和环境变量令牌仍优先。
   - `accountStrategy` 和 `apiKeyStrategy` 都支持 `"client-key-balanced"`。使用同一个网关 API Key 的不同会话优先走同一个上游 OAuth 账号或 API Key。没有网关 Key 时按会话分配。
   - 上游明确返回额度耗尽时，网关按重置时间或下一次重试时间冷却对应凭据。能确定限额作用于某个模型或档位时，冷却只在该范围内生效。新 OAuth 会话的选号和 API Key 池的选路会跳过冷却中的凭据，已有 OAuth 会话保留绑定。所有候选都在额度冷却时，网关返回带 `Retry-After` 的 `429`。额度冷却默认保存在本地 SQLite。每台网关设置 `COPILOT_API_REDIS_URL` 后，可通过 Redis 共享冷却状态。
-  - 会话均衡按 provider、网关 Key ID 和会话 ID 保存账号绑定。默认存入 SQLite，启用 [PostgreSQL 用量存储](postgres-usage.md)后存入 PostgreSQL。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
+  - 会话均衡按 provider、网关 Key ID 和会话 ID 保存账号绑定。默认存入 SQLite，启用 [PostgreSQL 用量存储](cluster.md#migration)后存入 PostgreSQL。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
   - `pricingCurrency`：可选，显式配置 token 单价的币种，例如 `USD` 或 `CNY`。快捷 provider 默认 DashScope、DeepSeek 为 `CNY`，Codex、xAI、Kimi、OpenCode Go、OpenRouter 为 `USD`。models.dev 目录价格始终按 USD 使用。费用按币种分别汇总，不做汇率换算。
   - `models`：可选，按模型 ID 配置的映射。每个键为请求中的模型名，值支持：
     - `temperature`：可选，当请求未指定时使用的默认温度。
@@ -185,7 +185,7 @@
 
 - **`useCopilotChatImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot 图片附件上传** 后，不论请求大小，GitHub Copilot Chat Completions 都会尝试将最后一条用户消息中受支持的 Base64 图片（单图解码后不超过 15 MiB）上传到 GitHub，成功后以附件链接发送。支持 GitHub.com Copilot 节点（含 OpenCode OAuth 模式）及专用 `.ghe.com` 租户（`uploads.<tenant>.ghe.com`），需使用 GitHub OAuth token（`gho_*`）；旧版 GitHub App token（`ghu_*`）在重新登录前会自动回退内联图片，自定义上游和非 `.ghe.com` 自建企业域名仍使用内联图片。
 
-- **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 只会上传最近一轮用户消息及其后续工具结果中受支持的 Base64 图片（单图解码后不超过 15 MiB）。已上传的工具图片作为 `user` 消息发送，工具结果保留。更早的图片在后续轮次或 WebSocket 重连时复用缓存链接，未命中缓存则保持内联。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、附件缓存与内联回退规则。附件缓存默认存入 SQLite，启用 [PostgreSQL 用量存储](postgres-usage.md)后通过 PostgreSQL 共享。
+- **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 只会上传最近一轮用户消息及其后续工具结果中受支持的 Base64 图片（单图解码后不超过 15 MiB）。已上传的工具图片作为 `user` 消息发送，工具结果保留。更早的图片在后续轮次或 WebSocket 重连时复用缓存链接，未命中缓存则保持内联。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、附件缓存与内联回退规则。附件缓存默认存入 SQLite，启用 [PostgreSQL 用量存储](cluster.md#migration)后通过 PostgreSQL 共享。
 
 - **`responsesImageSoftLimit`** 正整数，默认为 `45`。GitHub Copilot Responses 普通请求的输入图片总数达到该值时，网关会在本地拦截，计入历史消息和工具输出中的图片。设为 `52` 时本地最多放行 51 张。以 `compaction_trigger` 结尾的请求除外，上游限制仍然生效。
 
@@ -272,7 +272,7 @@ Codex CLI 显式 feature 配置可能优先于已记录的会话版本和模型�
 - 保存时校验已知字段、保留扩展字段，并检查文件是否被外部修改。没有未保存更改时，返回此页面会读取最新文件。发生冲突后可选择**加载最新并保留草稿**，独立修改会合并，同一字段被双方修改时需要明确选择草稿值或磁盘值后再保存；也可选择**重新加载并放弃更改**。
 - 服务本身能归一化处理、且本次未修改的旧值（如空 API Key 条目、无效上下文上限）只显示提示，不阻止修改其他字段；新输入的无效值仍会拦截。保存会将整个 JSON 文件统一为两个空格缩进，并在末尾补一个换行。
 - 服务运行时，**保存并应用**会刷新配置；刷新失败与保存成功分别显示，可通过**重试应用**再次刷新。服务停止时仍可保存，下次启动生效。
-- 服务商在 Providers 页管理，客户端密钥在旁边独立的 API Keys 页管理；运行环境、代理、外观等桌面设置继续保存在 `desktop-config.json`。
+- 服务商在 Providers 页管理，客户端密钥在旁边独立的 API Keys 页管理。桌面端和 Web Console 支持每页 20、50 或 100 个 Key，以及不区分大小写的名称搜索；仅刷新当前页的用量，分页列表只返回掩码预览；编辑和复制操作按需读取单个完整密钥。运行环境、代理、外观等桌面设置继续保存在 `desktop-config.json`。
 
 ![桌面端配置编辑器](../../screenshots/desktop-config-editor.png)
 
@@ -333,4 +333,4 @@ Anthropic 预算换算是网关策略：不超过 2,048 token 的预算映射到
 - 就限流而言，仅共享 60 秒 RPM/TPM 窗口和并发租约，不共享消费预算、SQLite 历史、认证或 WebSocket 连接。Redis 不可用时，配置了限流的请求返回 503，不会降级放行；续约失败会取消进行中的请求，进程崩溃后的租约在 60 秒内过期。限流不是精确计费：Redis 中断期间上报的用量可能无法记入限流窗口。通过 Docker 部署 Redis 时，将宿主机数据目录挂载到 `/data`，使用 `redis-server --appendonly yes --appendfsync everysec --save ""` 启用 AOF 持久化，限制为私网连接并启用认证；未持久化的数据在 Redis 重启后会丢失。
 - 请求结束后按实际用量立即累计，后续请求读取最新额度；额度耗尽返回 `429`。已放行的并发或长请求仍会结算，因此属于软额度。
 - 用量明细沿用 SQLite，额度累计每 5 秒保存，正常退出时再保存一次。重启补算已落库但尚未汇总的明细；清理历史明细不恢复额度。
-- 普通 Key 的 `/token-usage` 默认返回全部用量，包含未归属历史。开启 `auth.isolateApiKeyUsage: true` 后仅返回自己的记录，且不能查询订阅额度。Admin Key 可通过 `/admin/token-usage` 查询全部，或用 `api_key_id` 筛选；`__unattributed__` 对应旧历史和未认证请求。旧历史不会被强行分摊给某个 Key。
+- 未开启用量隔离时，普通 Key 的 `/token-usage` 返回全部用量，包含未归属历史。开启 `auth.isolateApiKeyUsage: true` 后仅返回自己的记录，且不能查询订阅额度。Admin Key 可通过 `/admin/token-usage` 查询全部，或用 `api_key_id` 筛选；`__unattributed__` 对应旧历史和未认证请求。旧历史不会被强行分摊给某个 Key。

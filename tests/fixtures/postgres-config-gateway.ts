@@ -1,9 +1,6 @@
 import { connect, createServer, type Socket } from "node:net"
 import { fileURLToPath } from "node:url"
 
-import postgres from "postgres"
-import { migrateUsageDatabase } from "../../scripts/usage-postgres/migrate"
-
 const host = "127.0.0.1"
 
 export async function startTcpRelay(destination: URL, defaultPort: number) {
@@ -70,24 +67,14 @@ export interface SnapshotReading {
   modelMappings: Record<string, string | Array<string>>
 }
 
-export async function prepareUsageSchema(url: string): Promise<void> {
-  // A gateway using the shared primary needs both the config and usage schemas.
-  const db = postgres(url, { max: 1, onnotice: () => {} })
-  try {
-    await migrateUsageDatabase(db)
-  } finally {
-    await db.end()
-  }
-}
-
 export async function startGateway(
   home: string,
   url: string,
   key: string,
   redisUrl?: string,
   sharedOAuth = false,
+  mockModel = false,
 ) {
-  await prepareUsageSchema(url)
   let reading: SnapshotReading | undefined
 
   const portProbe = Bun.serve({
@@ -106,7 +93,9 @@ export async function startGateway(
       "--eval",
       `globalThis.fetch = (input) => input === "https://models.dev/api.json"
         ? Promise.resolve(Response.json({ "opencode-go": { models: { fixture: { id: "fixture", name: "Fixture" } } } }))
-        : Promise.reject(new Error("Unexpected external request in integration fixture"))
+        : ${mockModel} && String(input) === "https://hotpath.fixture.invalid/v1/responses"
+          ? Promise.resolve(Response.json({ id: "resp_hotpath_fixture", object: "response", status: "completed", output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }))
+          : Promise.reject(new Error("Unexpected external request in integration fixture"))
       const { runServer } = await import("./src/start")
       await runServer({ host: ${JSON.stringify(host)}, port: ${new URL(base).port}, verbose: false, proxyEnv: false, showToken: false, consoleSetup: true })
       if (process.send) {
@@ -172,7 +161,8 @@ export async function startGateway(
     },
     async stop(): Promise<number> {
       gateway.kill("SIGTERM")
-      const timeout = setTimeout(() => gateway.kill("SIGKILL"), 5000)
+      // Graceful shutdown drains any pending five-second cache invalidation.
+      const timeout = setTimeout(() => gateway.kill("SIGKILL"), 10_000)
       try {
         return await gateway.exited
       } finally {

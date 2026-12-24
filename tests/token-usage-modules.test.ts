@@ -949,7 +949,7 @@ test("PG reports and failed writes do not block unrelated operations or idle cle
       },
       writeTokenUsageEvent: () => charge.promise,
       readQuotaBuckets: (_day, _month, id) => {
-        calls.push(id ?? "all")
+        calls.push(Array.isArray(id) ? id.join(",") : (id ?? "all"))
         return Promise.resolve([])
       },
       checkUsageDatabase: () => {
@@ -965,14 +965,24 @@ test("PG reports and failed writes do not block unrelated operations or idle cle
   )
   const same = worker.execute("readQuotaBuckets", 0, 0, "one")
   const all = worker.execute("readQuotaBuckets", 0, 0)
+  const subset = worker.execute("readQuotaBuckets", 0, 0, ["one", "two"])
+  await worker.execute("readQuotaBuckets", 0, 0, ["two", "three"])
   await worker.execute("readQuotaBuckets", 0, 0, "two")
   await worker.execute("checkUsageDatabase")
-  expect(calls).toEqual(["summary", "two", "health"])
+  expect(calls).toEqual(["summary", "two,three", "two", "health"])
   const idle = worker.waitForIdle().then(() => calls.push("idle"))
   charge.reject(new Error("lock timeout"))
   await expect(write).rejects.toThrow("lock timeout")
-  await Promise.all([same, all])
-  expect(calls).toEqual(["summary", "two", "health", "one", "all"])
+  await Promise.all([same, all, subset])
+  expect(calls).toEqual([
+    "summary",
+    "two,three",
+    "two",
+    "health",
+    "one",
+    "all",
+    "one,two",
+  ])
   report.resolve()
   await Promise.all([summary, idle])
   expect(calls.at(-1)).toBe("idle")
@@ -1024,4 +1034,106 @@ test("PG keeps video settlement behind job creation and lets other jobs proceed"
   gate.resolve()
   await Promise.all([saved, settled, first, due])
   expect(calls).toEqual(["other", "settle", "first", "poll"])
+})
+
+test("PG orders overlapping attachment batches without blocking other images or routing", async () => {
+  const gate = Promise.withResolvers<void>()
+  const calls: string[] = []
+  const worker = new InlineUsageWorker({
+    postgres: true,
+    handlers: {
+      ...usageDatabaseOperations,
+      saveCopilotChatAttachments: () => gate.promise,
+      deleteCopilotChatAttachments: () => {
+        calls.push("delete")
+        return Promise.resolve()
+      },
+      readCopilotChatAttachments: (account, hashes) => {
+        calls.push(account + hashes.join())
+        return Promise.resolve([])
+      },
+      readUpstreamQuotaCooldowns: () => Promise.resolve([]),
+      resolveOAuthSessionAccount: () => Promise.resolve({ accountId: "ok" }),
+    },
+  })
+  const image = (hash: string) => ({ hash, url: "https://fixture.invalid" })
+  const saved = worker.execute("saveCopilotChatAttachments", "a", [
+    image("1"),
+    image("2"),
+  ])
+  const deleted = worker.execute("deleteCopilotChatAttachments", "a", [
+    image("2"),
+    image("3"),
+  ])
+  const read = (account: string, hash: string) =>
+    worker.execute("readCopilotChatAttachments", account, [hash])
+  const overlapping = read("a", "3")
+  await Promise.all([
+    read("a", "4"),
+    read("b", "2"),
+    worker.execute("readUpstreamQuotaCooldowns", "p", {}, 0),
+    worker.execute("resolveOAuthSessionAccount", "p", "k", "s", ["ok"], {}, 0),
+  ])
+  expect(calls).toEqual(["a4", "b2"])
+  gate.resolve()
+  await Promise.all([saved, deleted, overlapping])
+  expect(calls).toEqual(["a4", "b2", "delete", "a3"])
+})
+
+test("PG routes after provider cooldown writes and orders only matching sessions", async () => {
+  const cooldown = Promise.withResolvers<void>()
+  const binding = Promise.withResolvers<{ accountId: string }>()
+  const calls: string[] = []
+  const worker = new InlineUsageWorker({
+    postgres: true,
+    handlers: {
+      ...usageDatabaseOperations,
+      writeUpstreamQuotaCooldown: () => cooldown.promise,
+      readUpstreamQuotaCooldowns: (provider) => {
+        calls.push(provider)
+        return Promise.resolve([])
+      },
+      resolveOAuthSessionAccount: (_provider, _key, _session, [id]) => {
+        calls.push(id)
+        return id === "first" ?
+            binding.promise
+          : Promise.resolve({ accountId: id })
+      },
+    },
+  })
+  const resolve = (key: string, session: string | undefined, id: string) =>
+    worker.execute("resolveOAuthSessionAccount", "p", key, session, [id], {}, 0)
+  const write = worker.execute(
+    "writeUpstreamQuotaCooldown",
+    "p",
+    "cred",
+    {},
+    100,
+    0,
+  )
+  const read = worker.execute(
+    "readUpstreamQuotaCooldowns",
+    "p",
+    { model: "m" },
+    0,
+  )
+  const first = resolve("key", "s", "first")
+  const next = resolve("key", "s", "next")
+  await worker.execute("readUpstreamQuotaCooldowns", "other", {}, 0)
+  expect(calls).toEqual(["other"])
+  cooldown.resolve()
+  await Promise.all([
+    write,
+    read,
+    resolve("key", "t", "second"),
+    resolve("key2", "s", "third"),
+    resolve("key", undefined, "unbound"),
+  ])
+  expect(calls).toContain("first")
+  expect(calls).toContain("p")
+  expect(calls).not.toContain("next")
+  binding.reject(new Error("failed binding"))
+  await expect(first).rejects.toThrow("failed binding")
+  await next
+  expect(calls.at(-1)).toBe("next")
 })

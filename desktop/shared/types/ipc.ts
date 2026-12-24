@@ -39,6 +39,11 @@ import type {
 import type {
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
+  ClientKeyOption,
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
+  ClientKeyPage,
+  ClientKeyPageQuery,
   GatewayApiKeyConfig,
 } from '@copilot-api/core/types/api-key'
 import type {
@@ -94,6 +99,11 @@ export type {
   AdminStatusResponse,
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
+  ClientKeyOption,
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
+  ClientKeyPage,
+  ClientKeyPageQuery,
   AppConfigDocument,
   AppConfigSaveResult,
   AppConfigUpdate,
@@ -470,11 +480,20 @@ declare global {
       ) => Promise<unknown>
       getServerAuthInfo: () => Promise<ServerAuthInfo>
       getManagedApiKeys: () => Promise<GatewayApiKeyConfig[]>
+      getManagedApiKey: (id: string) => Promise<GatewayApiKeyConfig>
+      getManagedApiKeyOptions: (
+        query: ClientKeyOptionsQuery,
+      ) => Promise<ClientKeyOptions>
+      getManagedApiKeyPage: (
+        query: ClientKeyPageQuery,
+      ) => Promise<ClientKeyPage>
       saveManagedApiKey: (
         key: GatewayApiKeyConfig,
       ) => Promise<GatewayApiKeyConfig[]>
       removeManagedApiKey: (id: string) => Promise<GatewayApiKeyConfig[]>
-      getApiKeyQuotaUsage: () => Promise<ApiKeyQuotaUsage[] | null>
+      getApiKeyQuotaUsage: (
+        ids?: string[],
+      ) => Promise<ApiKeyQuotaUsage[] | null>
       getServerKeys: () => Promise<ServerKeysConfig>
       saveServerKeys: (
         keys: ServerKeysConfigUpdate,

@@ -1,13 +1,21 @@
 # Copilot API
 
+Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptions and API keys you already have. Copilot API runs locally and connects your coding tools to multiple model providers through one address.
+
+**You can start without a GitHub Copilot subscription.** For example, connect Claude Code to DeepSeek with your DeepSeek API key.
+
 <p align="center">
-  <img src="docs/hero/copilot-api-hero.svg" alt="Copilot API - Universal AI Gateway" width="1600" />
+  <strong><a href="https://github.com/caozhiyuan/copilot-api/releases">Download the desktop app</a></strong> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/home/">Website</a> &middot;
+  <a href="#desktop-app">Watch the demo</a> &middot;
+  <a href="#cli">CLI</a> &middot;
+  <a href="docs/guides/en/docker.md#using-with-docker">Docker</a> &middot;
+  <a href="docs/guides/en/README.md">Docs</a> &middot;
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  <strong>Universal AI Gateway</strong><br />
-  One Gateway. Any Client. Multiple AI Providers.<br />
-  Chat Completions &middot; OpenAI Responses &middot; Anthropic Messages &middot; Gemini REST
+  Windows x64 (.exe) &middot; macOS Apple Silicon (.dmg) &middot; Linux x64 (.AppImage)
 </p>
 
 <p align="center">
@@ -20,10 +28,8 @@
 </p>
 
 <p align="center">
-  English | <a href="README.zh-CN.md">简体中文</a> &middot; <a href="docs/guides/en/README.md">Documentation</a>
+  <img src="docs/hero/copilot-api-hero.svg" alt="Coding agents connect through Copilot API to your model providers" width="1600" />
 </p>
-
-Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, Antigravity CLI (`agy`), and other clients to GitHub Copilot, the built-in Codex and xAI providers, and third-party model providers through a unified API.
 
 ## Highlights
 
@@ -34,6 +40,14 @@ Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, An
 - **Desktop App, Web Console & Cost Control**: Electron GUI plus a built-in browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
 
 ## Quick Start
+
+### Desktop
+
+1. [Download and install Copilot API](docs/guides/en/desktop.md#electron-desktop-app). The desktop app includes Node.js.
+2. Sign in or enter a provider API key, then start the gateway. Open **Client integrations**, choose your installed coding agent and model, and apply the settings.
+3. Restart your coding agent and send a message. Open **Dashboard** to check the request and token usage.
+
+### CLI
 
 Use **Node.js 22.x, 24.x, or 26.x with the security updates below** (npx) or **Bun >= 1.4.4**. A Copilot subscription is needed only for the GitHub Copilot provider; other configured providers can run independently.
 
@@ -130,12 +144,12 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [AGY CLI](docs/guides/en/agy-cli.md) | Gemini gateway setup, cross-platform settings, and [AGY CLI Statusline](docs/guides/en/agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](docs/guides/en/dsh.md) | Install `dsh-copilot-api`, save the gateway API key, and choose Responses or Messages |
 | [Docker](docs/guides/en/docker.md) | Docker Compose quick start, the `/data` persistent mount and its ownership repair, supported environment variables, and host interface binding |
+| [Multi-instance deployment](docs/guides/en/cluster.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
 | [Desktop App](docs/guides/en/desktop.md) | Copilot sign-in, Codex OAuth account switching, API-key providers, one-click start / stop, shared model mappings, advanced settings, and per-platform installers |
 | [Plugins and Tool Search](docs/guides/en/integrations.md) | The Responses `tool_search` MCP bridge (not needed on opencode v2, which already defers tools through Code Mode), Claude Code `agent-inject` and `tool-search` marketplace plugins, and the OpenCode session context plugin |
 | [Agent Skills](docs/guides/en/integrations.md#install-agent-skills) | Install web search, image, and video skills in your user directory |
 | [Gateway event plugins](docs/guides/en/gateway-plugins.md) | Observe request state, timing, and usage with server-side plugins |
 | [Usage Monitoring](docs/guides/en/usage.md) | The usage viewer URL and query parameters, period selectors, Copilot quota progress, token and cost metric cards, trend charts, and paginated request events |
-| [Optional PostgreSQL usage storage](docs/guides/en/postgres-usage.md) | Store usage and quota accounting in PostgreSQL; migrate or import a SQLite snapshot |
 | [CLI Reference](docs/guides/en/cli.md) | Command structure, global options, and the full option sets for the `start`, `auth`, and `debug` subcommands with example usage |
 | [Configuration Reference](docs/guides/en/configuration.md) | Every `config.json` field: gateway and admin API keys, provider definitions, model mappings, WebSocket and HTTP transport, timeouts, and context management |
 | [API and Authentication](docs/guides/en/api.md) | Allowed auth headers and CORS rules, OpenAI, Codex backend, and Anthropic endpoints, usage monitoring routes, and admin configuration endpoints |

@@ -1,4 +1,6 @@
 import consola from "consola"
+import { createPrimaryPoll } from "@copilot-api/runtime/storage/primary-poll"
+
 import { registerProcessCleanup } from "~/lib/process-cleanup"
 import { getSqliteDbPath } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
@@ -40,6 +42,7 @@ function resetWorkerRestartState(): void {
   nextWorkerRestartAt = 0
   workerRestartBackoffMs = 0
 }
+
 export function isTokenUsageStorageEnabled(): boolean {
   return isSqliteRuntimeSupported()
 }
@@ -50,6 +53,26 @@ export function isUsageStoreClosing(): boolean {
 
 export function isUsageWorkerFailed(): boolean {
   return worker?.failed === true
+}
+
+let ledgerPoll: ReturnType<typeof createPrimaryPoll> | undefined
+
+export async function startLedgerAdmission(): Promise<void> {
+  ledgerPoll?.stop()
+  ledgerPoll = createPrimaryPoll(() =>
+    getUsageWorker().execute("checkUsageDatabase"),
+  )
+  await ledgerPoll.start()
+}
+
+export function isLedgerAvailable(): boolean {
+  return (
+    !!ledgerPoll?.healthy() && !isUsageStoreClosing() && !isUsageWorkerFailed()
+  )
+}
+
+export function markLedgerWriteFailed(): void {
+  ledgerPoll?.fail()
 }
 
 export function getUsageStoreHealthStatus(): {
@@ -81,7 +104,10 @@ export async function getUsageStoreReadiness(): Promise<
     return health
   try {
     await getUsageWorker().execute("checkUsageDatabase", "readiness")
-    return health
+    // A live probe alone must not advertise readiness before admission recovers.
+    return ledgerPoll && !isLedgerAvailable() ?
+        { ...health, status: "degraded" }
+      : health
   } catch {
     return { enabled: true, status: "degraded" }
   }
@@ -125,6 +151,8 @@ export function registerUsageStoreResetHook(hook: () => void): void {
 }
 
 export function closeUsageStore(): Promise<void> {
+  ledgerPoll?.stop()
+  ledgerPoll = undefined
   closing ??= (async () => {
     for (const hook of shutdownHooks) {
       await hook()

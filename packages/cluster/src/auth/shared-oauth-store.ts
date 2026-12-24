@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import postgres from "postgres"
+import { z } from "zod"
 
 import {
   createCredentialCodec,
@@ -23,6 +24,20 @@ type Key = [SharedProvider, string, string]
 const WAIT_MS = 4_000
 const DB_TIMEOUT_MS = 5_000
 const LEASE_MS = 30_000
+const ACCESS_TTL_MS = 30_000
+const ACCESS_BUFFER_MS = 60_000
+const FENCE_MS = 60_000
+type RotatingProvider = Exclude<SharedProvider, "github-copilot">
+const cachedAccess = z
+  .object({
+    accountId: z.string(),
+    accessToken: z.string().min(1),
+    expiresAt: z.number().positive(),
+    validUntil: z.number().positive(),
+  })
+  .strict()
+const fillIfCurrent =
+  "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('set',KEYS[1],ARGV[2],'PX',ARGV[3]) end"
 const unlock =
   "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end"
 function lockKey(key: Key) {
@@ -74,6 +89,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
   let notifier: ConfigRevisionNotifier | undefined
   const active = new Map<string, { key: Key; row: Entry; document?: unknown }>()
   const inflight = new Map<string, Promise<unknown>>()
+  const localClaims = new Map<string, Promise<void>>()
 
   // SQL drivers can include bound parameters in errors. Never expose driver errors.
   async function db<T>(
@@ -108,13 +124,35 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
       )
     }
   }
+  function accessKey(key: Key) {
+    return (
+      "copilot-api:oauth:access:v1:"
+      + createHash("sha256")
+        .update(JSON.stringify([new URL(options.postgresUrl).pathname, ...key]))
+        .digest("hex")
+    )
+  }
+  // Called inside the authoritative write transaction, after acquiring the
+  // row lock. This both evicts cached access and cancels any pending PG fills.
+  async function fenceAccess(key: Key) {
+    if (key[0] === "github-copilot") return
+    const marker = "blocked:" + randomUUID()
+    await redisOp(() => redis.set(accessKey(key), marker, "PX", FENCE_MS))
+    return marker
+  }
+  async function releaseFence(key: Key, marker: string | undefined) {
+    if (marker)
+      await redisOp(() => redis.eval(unlock, 1, accessKey(key), marker)).catch(
+        () => {},
+      )
+  }
   async function snapshot(key: Key) {
     const [provider, scope, id] = key
     const [row] = await db(
       () => sql<
         Entry[]
       >`SELECT revision, ciphertext, owner FROM copilot_config.oauth_account
-      WHERE provider=${provider} AND scope=${scope} AND account_id=${id} AND NOT pg_is_in_recovery()`,
+      WHERE NOT deleted AND provider=${provider} AND scope=${scope} AND account_id=${id} AND NOT pg_is_in_recovery()`,
     )
     const cacheKey = JSON.stringify(key)
     if (!row) {
@@ -159,6 +197,13 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
     while (true) {
       const row = await snapshot(key)
       if (!row) return null
+      // Wait only for the exact local owner observed in PG. Re-read after it
+      // finishes so a concurrent repair always wins over an old refresh.
+      const pending = row.owner && localClaims.get(row.owner)
+      if (pending) {
+        await pending
+        continue
+      }
       if (!row.owner) {
         const current = decode(provider, key, row)
         if (fresh(current)) return current
@@ -172,6 +217,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         await delay(75)
         continue
       }
+      const claim = Promise.withResolvers<void>()
+      localClaims.set(owner, claim.promise)
       try {
         const latest = await snapshot(key)
         if (!latest) return null
@@ -183,15 +230,22 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         if (latest.owner && p !== "github-copilot") throw new Error(UNKNOWN)
         const clearUnsentClaim = () =>
           db(
-            () => sql`UPDATE copilot_config.oauth_account SET owner=NULL
-            WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner}`,
+            () => sql`UPDATE copilot_config.oauth_account SET owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+            WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner}`,
             { awaitOutcome: true },
           )
         const claimStarted = performance.now()
+        let marker: string | undefined
         const claimed = await db(
-          () => sql`UPDATE copilot_config.oauth_account SET owner=${owner}
-          WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision}
-          AND owner IS NOT DISTINCT FROM ${latest.owner} RETURNING revision`,
+          () =>
+            sql.begin(async (tx) => {
+              const rows =
+                await tx`UPDATE copilot_config.oauth_account SET owner=${owner}, updated_at=clock_timestamp(), updated_by='system'
+            WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision}
+            AND owner IS NOT DISTINCT FROM ${latest.owner} RETURNING revision`
+              if (rows.length) marker = await fenceAccess(key)
+              return rows
+            }),
           // Wait for SQL to settle instead of releasing Redis while an UPDATE
           // is still queued. The database enforces statement and lock timeouts.
           { awaitOutcome: true },
@@ -201,6 +255,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           await clearUnsentClaim()
           throw error
         })
+        await releaseFence(key, marker)
         if (!claimed.length) continue
         if (performance.now() - claimStarted >= DB_TIMEOUT_MS) {
           await clearUnsentClaim()
@@ -216,8 +271,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         } catch {
           if (p === "github-copilot") {
             await db(
-              () => sql`UPDATE copilot_config.oauth_account SET owner=NULL
-              WHERE provider=${p} AND scope=${s} AND account_id=${id} AND owner=${owner}`,
+              () => sql`UPDATE copilot_config.oauth_account SET owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+              WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND owner=${owner}`,
             )
             throw new Error("GitHub Copilot token exchange failed.")
           }
@@ -229,8 +284,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           JSON.stringify([...key, revision]),
         )
         const result = await db(
-          () => sql`UPDATE copilot_config.oauth_account SET ciphertext=${ciphertext}, revision=${revision}, owner=NULL
-          WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner} RETURNING revision`,
+          () => sql`UPDATE copilot_config.oauth_account SET ciphertext=${ciphertext}, revision=${revision}, owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+          WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner} RETURNING revision`,
         )
         if (!result.length)
           throw new Error(
@@ -241,26 +296,17 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
       } finally {
         // Lease expiry or Redis failover must not release a successor's lock.
         await redisOp(() => redis.eval(unlock, 1, lock, owner)).catch(() => {})
+        localClaims.delete(owner)
+        claim.resolve()
       }
     }
   }
+
   return {
-    async provision() {
-      await db(() =>
-        sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(1223121005, 2)`
-          await tx`CREATE SCHEMA IF NOT EXISTS copilot_config`
-          await tx`CREATE TABLE IF NOT EXISTS copilot_config.oauth_account (
-          provider text NOT NULL CHECK(provider IN ('github-copilot','codex','xai')), scope text NOT NULL, account_id text NOT NULL,
-          revision integer NOT NULL CHECK(revision>0), ciphertext text NOT NULL, owner uuid,
-          PRIMARY KEY(provider,scope,account_id))`
-        }),
-      )
-    },
     async check() {
       await db(async () => {
         const rows =
-          await sql`SELECT pg_is_in_recovery() AS standby, EXISTS (SELECT 1 FROM copilot_config.oauth_account) AS seeded`
+          await sql`SELECT pg_is_in_recovery() AS standby, EXISTS (SELECT 1 FROM copilot_config.oauth_account WHERE NOT deleted) AS seeded`
         if (rows[0]?.standby) throw new Error()
       })
     },
@@ -283,7 +329,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         () => sql<
           { account_id: string }[]
         >`SELECT account_id FROM copilot_config.oauth_account
-        WHERE provider=${provider} AND scope=${scope} AND NOT pg_is_in_recovery() ORDER BY account_id COLLATE "C"`,
+        WHERE NOT deleted AND provider=${provider} AND scope=${scope} AND NOT pg_is_in_recovery() ORDER BY account_id COLLATE "C"`,
       )
       return rows.map((r) => r.account_id)
     },
@@ -318,6 +364,83 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         if (inflight.get(name) === task) inflight.delete(name)
       }
     },
+    async resolveAccess(
+      p: RotatingProvider,
+      id: string,
+      fresh: (
+        v: Pick<SharedCredential<RotatingProvider>, "expiresAt">,
+      ) => boolean,
+      refresh: (
+        v: SharedCredential<RotatingProvider>,
+      ) => Promise<SharedCredential<RotatingProvider>>,
+      scope = "",
+    ) {
+      const key: Key = [p, scope, id]
+      const cache = accessKey(key)
+      const started = Date.now()
+      let ticket: string | undefined
+      try {
+        const wire = await redisOp(() => redis.get(cache))
+        if (wire !== null) {
+          const { validUntil, ...value } = cachedAccess.parse(
+            codec.decrypt(wire, cache),
+          )
+          if (
+            value.accountId === id
+            && validUntil > Date.now()
+            && value.expiresAt > Date.now() + ACCESS_BUFFER_MS
+            && fresh(value)
+          )
+            return value
+        } else {
+          const candidate = "pending:" + randomUUID()
+          if (
+            await redisOp(() =>
+              redis.set(cache, candidate, "PX", ACCESS_TTL_MS, "NX"),
+            )
+          )
+            ticket = candidate
+        }
+      } catch {
+        // Redis is an optional acceleration for fresh access tokens. Only
+        // authoritative PostgreSQL credentials may be used on cache failure.
+      }
+      try {
+        // A new access lookup must not join a previous snapshot that
+        // predates the cache fence of a committed credential mutation.
+        const current = await settle(p, key, fresh, refresh)
+        if (!current) return null
+        const value = {
+          accountId: current.accountId,
+          accessToken: current.accessToken,
+          expiresAt: current.expiresAt,
+        }
+        if (ticket) {
+          const validUntil = Math.min(
+            started + ACCESS_TTL_MS,
+            value.expiresAt - ACCESS_BUFFER_MS,
+          )
+          const ttl = validUntil - Date.now()
+          if (ttl > 0)
+            await redisOp(() =>
+              redis.eval(
+                fillIfCurrent,
+                1,
+                cache,
+                ticket,
+                codec.encrypt({ ...value, validUntil }, cache),
+                ttl,
+              ),
+            ).catch(() => {})
+        }
+        return value
+      } finally {
+        if (ticket)
+          await redisOp(() => redis.eval(unlock, 1, cache, ticket)).catch(
+            () => {},
+          )
+      }
+    },
     async seed(
       p: SharedProvider,
       input: unknown,
@@ -348,16 +471,22 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         value,
         JSON.stringify([...key, revision]),
       )
-      const result =
-        expected === undefined ?
-          await db(
-            () => sql`INSERT INTO copilot_config.oauth_account(provider,scope,account_id,revision,ciphertext)
-          VALUES (${p},${scope},${id},1,${ciphertext}) ON CONFLICT DO NOTHING RETURNING revision`,
-          )
-        : await db(
-            () => sql`UPDATE copilot_config.oauth_account SET revision=${revision},ciphertext=${ciphertext},owner=NULL
-          WHERE provider=${p} AND scope=${scope} AND account_id=${id} AND revision=${expected} RETURNING revision`,
-          )
+      let marker: string | undefined
+      const result = await db(
+        () =>
+          sql.begin(async (tx) => {
+            const rows =
+              expected === undefined ?
+                await tx`INSERT INTO copilot_config.oauth_account(provider,scope,account_id,revision,ciphertext,created_by,updated_by)
+          VALUES (${p},${scope},${id},1,${ciphertext},'admin','admin') ON CONFLICT DO NOTHING RETURNING revision`
+              : await tx`UPDATE copilot_config.oauth_account SET revision=${revision},ciphertext=${ciphertext},owner=NULL,updated_at=clock_timestamp(),updated_by='admin'
+          WHERE NOT deleted AND provider=${p} AND scope=${scope} AND account_id=${id} AND revision=${expected} RETURNING revision`
+            if (rows.length) marker = await fenceAccess(key)
+            return rows
+          }),
+        { awaitOutcome: true },
+      )
+      await releaseFence(key, marker)
       if (!result.length)
         throw new Error(
           "Account already present or revision changed; no credentials overwritten.",

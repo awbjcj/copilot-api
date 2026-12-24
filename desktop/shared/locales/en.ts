@@ -40,6 +40,15 @@ const en = {
     save: 'Save key',
     cancel: 'Cancel',
     empty: 'No API keys configured.',
+    loadMore: 'Load more',
+    searchName: 'Search by name',
+    search: 'Search',
+    emptySearch: 'No matching API keys.',
+    loading: 'Loading API keys…',
+    pageSummary: 'Page {{page}} of {{pages}} · {{total}} keys',
+    pageSize: 'Per page',
+    previousPage: 'Previous',
+    nextPage: 'Next',
     unnamed: 'Unnamed key',
     removeConfirm: 'Delete this API key? Usage history will be preserved.',
     saveError: 'Could not save the API key',
@@ -49,6 +58,8 @@ const en = {
     isolateUsage: 'Restrict keys to their own usage',
     isolateUsageHint:
       'Off by default: keys can view all usage and history. When enabled, each key sees only its own usage and the web Subscriptions tab is hidden. Applies when saved; refresh the web page to update.',
+    isolateUsageLockedHint:
+      'Required in cluster mode. Each key can see only its own usage and the web Subscriptions tab is hidden.',
     exchangeRates: 'Exchange rates',
     exchangeRatesTitle: 'Exchange rates',
     exchangeRatesSubtitle: 'Configure currency conversion rates against 1 USD.',
@@ -198,6 +209,8 @@ const en = {
       gatewayHint:
         'Adjust this URL if your coding agent reaches the gateway via a different LAN IP, VPN, or domain.',
       customKeyOption: 'Custom key…',
+      managedKeyHint:
+        'For a managed key, select it by name to see its allowed models.',
       customKeyPlaceholder: 'Enter a gateway API key or dummy',
       platformLabel: 'Terminal',
       platformUnix: 'macOS / Linux',
@@ -738,6 +751,7 @@ const en = {
     refreshing: 'Refreshing…',
     refresh: 'Refresh',
     tokenUsage: 'Token usage',
+    usagePeriod: 'Time range',
     upstreamCredential: 'Upstream credential',
     allUpstreamCredentials: 'All upstream credentials',
     tokenUsageAllModels: 'All models',

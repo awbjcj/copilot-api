@@ -1,13 +1,21 @@
 # Copilot API
 
+用已有的订阅和 API Key，在 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 里使用你喜欢的模型。Copilot API 在本地运行，让这些编程助手通过同一个地址连接多家模型服务。
+
+**没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 DeepSeek API Key 把 Claude Code 接到 DeepSeek。
+
 <p align="center">
-  <img src="docs/hero/copilot-api-hero.svg" alt="Copilot API - Universal AI Gateway" width="1600" />
+  <strong><a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a></strong> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/home/zh/">中文官网</a> &middot;
+  <a href="#desktop-app">观看演示</a> &middot;
+  <a href="#cli">命令行</a> &middot;
+  <a href="docs/guides/zh-CN/docker.md#using-with-docker">Docker</a> &middot;
+  <a href="docs/guides/zh-CN/README.md">项目文档</a> &middot;
+  <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <strong>Universal AI Gateway</strong><br />
-  One Gateway. Any Client. Multiple AI Providers.<br />
-  Chat Completions &middot; OpenAI Responses &middot; Anthropic Messages &middot; Gemini REST
+  Windows x64 (.exe) &middot; macOS Apple Silicon (.dmg) &middot; Linux x64 (.AppImage)
 </p>
 
 <p align="center">
@@ -20,10 +28,8 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | 简体中文 &middot; <a href="docs/guides/zh-CN/README.md">项目文档</a>
+  <img src="docs/hero/copilot-api-hero.svg" alt="编程助手通过 Copilot API 连接多家模型服务" width="1600" />
 </p>
-
-Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Codex、Antigravity CLI（`agy`）等客户端连接到它，再通过同一个地址使用 GitHub Copilot、Codex、xAI 或其他模型服务。
 
 <a id="highlights"></a>
 
@@ -38,6 +44,16 @@ Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Co
 <a id="quick-start"></a>
 
 ## 快速开始
+
+### 桌面端
+
+1. [下载并安装 Copilot API](docs/guides/zh-CN/desktop.md#electron-desktop-app)。桌面端已内置 Node.js，无需单独安装。
+2. 登录账号或填写模型服务的 API Key，启动网关。在「客户端接入」里选择已安装的编程助手和模型，应用配置。
+3. 重启编程助手，发送一条消息。在仪表盘查看这次请求和 Token 用量。
+
+<a id="cli"></a>
+
+### 命令行
 
 请使用已安装下述安全更新的 **Node.js 22.x、24.x 或 26.x**（npx），或 **Bun >= 1.4.4**。使用 GitHub Copilot 时需要相应订阅；也可以配置其他 provider 独立运行。
 
@@ -140,12 +156,12 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 | [AGY CLI](docs/guides/zh-CN/agy-cli.md) | Gemini 网关接入、跨平台配置与 [AGY CLI Statusline](docs/guides/zh-CN/agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](docs/guides/zh-CN/dsh.md) | 安装 `dsh-copilot-api`、保存网关 API 密钥，并选择 Responses 或 Messages |
 | [Docker](docs/guides/zh-CN/docker.md) | Docker Compose 快速启动、`/data` 持久化挂载与属主修复、支持的环境变量，以及监听所有网卡地址 |
+| [多实例部署](docs/guides/zh-CN/cluster.md) | 使用 `-native-cluster` Docker 镜像运行多个网关，共享 PostgreSQL 和 Redis，并通过 NGINX 实现粘性路由 |
 | [桌面应用](docs/guides/zh-CN/desktop.md) | Copilot 登录、Codex OAuth 账号切换、API Key provider、一键启停、共享模型映射、高级设置与各平台安装包 |
 | [插件与工具搜索](docs/guides/zh-CN/integrations.md) | Responses `tool_search` MCP 桥接（opencode v2 已通过 Code Mode 延迟加载工具，不需要）、Claude Code 的 `agent-inject` 与 `tool-search` 市场插件，以及 OpenCode 会话追踪插件 |
 | [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills) | 将搜索、图片和视频技能安装到用户目录 |
 | [网关事件插件](docs/guides/zh-CN/gateway-plugins.md) | 编写服务端监控插件，获取请求状态、耗时和用量 |
 | [用量监控](docs/guides/zh-CN/usage.md) | 用量面板地址与查询参数、时间范围选择、Copilot 配额进度、Token 与成本指标卡、趋势图，以及分页的请求事件列表 |
-| [可选 PostgreSQL 用量存储](docs/guides/zh-CN/postgres-usage.md) | 将用量、配额账本迁入 PostgreSQL；从 SQLite 快照导入并核对 |
 | [命令行参考](docs/guides/zh-CN/cli.md) | 命令结构、全局选项，以及 `start`、`auth`、`debug` 子命令的完整参数与使用示例 |
 | [配置参考](docs/guides/zh-CN/configuration.md) | `config.json` 全部配置项：网关与管理 API Key、provider 定义、模型映射、WebSocket 与 HTTP 传输、超时与上下文管理 |
 | [API 与认证](docs/guides/zh-CN/api.md) | 支持的认证请求头与 CORS 规则、OpenAI / Codex 后端 / Anthropic 端点、用量监控接口与管理配置接口 |

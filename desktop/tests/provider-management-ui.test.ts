@@ -484,26 +484,39 @@ describe('provider management UI', () => {
       fetchTokenUsageDaily: fetchDaily,
       fetchTokenUsageEvents: fetchEvents,
       fetchTokenUsageSessions: fetchSessions,
-      getManagedApiKeys: () =>
-        Promise.resolve([{ id: 'team', name: 'Team', key: 'fixture-key' }]),
+      getManagedApiKeyOptions: () =>
+        Promise.resolve({
+          items: [{ id: 'team', name: 'Team' }],
+          hasMore: false,
+        }),
     })
 
     const upstream = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Upstream credential"]',
     )!
-    const apiKey = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="API key"]',
+    const apiKey = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="API key"]',
     )!
+    const period = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Time range"]',
+    )!
+    for (const control of [period, apiKey, upstream]) {
+      for (const token of period.classList) {
+        expect(control.classList.contains(token)).toBe(true)
+      }
+      expect(
+        control.parentElement?.querySelector('svg[aria-hidden="true"]'),
+      ).not.toBeNull()
+    }
     expect(upstream.parentElement?.parentElement).toBe(
       apiKey.parentElement?.parentElement,
     )
     expect(
       [...upstream.querySelectorAll('optgroup')].map((group) => group.label),
     ).toEqual(['xai', 'azure'])
-    await act(async () => {
-      apiKey.value = 'team'
-      apiKey.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await act(async () => apiKey.click())
+    await act(async () => button('Team').click())
+    expect(apiKey.textContent).toContain('Team')
     await act(async () => {
       upstream.value = upstream.options[1].value
       upstream.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1233,6 +1246,18 @@ describe('provider management UI', () => {
         Promise.resolve([
           { id: 'desktop-key', key: 'fixture-key', name: 'Desktop key' },
         ]),
+      getManagedApiKeyPage: () =>
+        Promise.resolve({
+          items: [
+            {
+              id: 'desktop-key',
+              keyPreview: 'fixt••••••••-key',
+              name: 'Desktop key',
+            },
+          ],
+          total: 1,
+          usedCurrencies: [],
+        }),
       getApiKeyQuotaUsage: () => Promise.resolve(null),
       getSettings: () =>
         Promise.resolve({ showCreate: true, host: '127.0.0.1' }),

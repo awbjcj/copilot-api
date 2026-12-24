@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { SQL } from "bun"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -27,7 +28,7 @@ test.skipIf(!testUrl)(
     const pathB = path.join(homeB, "config.json")
     const oldKey = "sk-test-original"
     const survivorKey = "sk-test-survivor"
-    const newKey = "sk-test-replacement"
+    const newKey = randomBytes(32).toString("base64url")
     const admin = "sk-test-admin"
     const localOnlyKey = "sk-test-local-shadow"
     const shadow = JSON.stringify({
@@ -43,6 +44,7 @@ test.skipIf(!testUrl)(
     let databaseCreated = false
     try {
       await sql`CREATE DATABASE ${sql(database)}`
+      await prepareClusterSchema(destination.href)
       databaseCreated = true
       const seed = createPostgresConfigStore(destination.href, encryptionKey)
       try {
@@ -122,12 +124,120 @@ test.skipIf(!testUrl)(
           { id: "original", key: oldKey, enabled: true },
           { id: "survivor", key: survivorKey, enabled: true },
         ])
+        const page = await request(base, "/admin/api-keys/page", admin)
+        expect(page.status).toBe(200)
+        const body = (await page.json()) as {
+          items: Array<Record<string, unknown>>
+          total: number
+        }
+        expect(body.total).toBe(2)
+        expect(body.items.map((item) => item.id)).toEqual([
+          "original",
+          "survivor",
+        ])
+        for (const item of body.items) expect(item).not.toHaveProperty("key")
+        const detail = await request(
+          base,
+          "/admin/api-keys/item/original",
+          admin,
+        )
+        expect(await detail.json()).toMatchObject({
+          id: "original",
+          key: oldKey,
+        })
+        await status(401, base, "/admin/api-keys/item/original", survivorKey)
+        const usage = await request(
+          base,
+          "/admin/api-keys/usage",
+          admin,
+          "POST",
+          { ids: ["survivor"] },
+        )
+        expect(await usage.json()).toMatchObject([{ id: "survivor" }])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({
           modelMappings: { alias: "gpt-5-mini" },
         })
       }
+
+      // PostgreSQL-backed deployments must isolate Client API Key usage
+      // even when the provisioned configuration omits the flag. A client
+      // must not be able to select another account via a query parameter.
+      const usageDb = new SQL({ url: destination.href, max: 1 })
+      try {
+        const now = Date.now()
+        for (const id of ["original", "survivor"]) {
+          await usageDb`INSERT INTO copilot_usage.token_usage_events
+            (created_at_ms, created_at_utc, trace_id, source, endpoint, model, total_tokens, api_key_id)
+            VALUES (${now}, ${new Date(now).toISOString()}, ${id}, 'fixture', 'responses', 'fixture', 1, ${id})`
+        }
+      } finally {
+        await usageDb.close()
+      }
+      const serverKeys = "/admin/api-keys/server-keys"
+      const usageEvents = "/token-usage/events?period=lifetime"
+      const usageIsolation = async (base: string) => {
+        const settings = await request(base, serverKeys, admin)
+        expect(settings.status).toBe(200)
+        expect(await settings.json()).toMatchObject({
+          isolateApiKeyUsage: true,
+        })
+        const page = await request(base, "/admin/api-keys/page", admin)
+        expect(await page.json()).toMatchObject({
+          isolateApiKeyUsage: true,
+          usageIsolationLocked: true,
+        })
+        const ownEvents = await request(
+          base,
+          usageEvents + "&api_key_id=survivor",
+          oldKey,
+        )
+        expect(ownEvents.status).toBe(200)
+        expect(ownEvents.headers.get("X-API-Key-Usage-Isolated")).toBe("true")
+        const events = (await ownEvents.json()) as {
+          total: number
+          items: Array<{ trace_id: string }>
+        }
+        expect(events.total).toBe(1)
+        expect(events.items.map((event) => event.trace_id)).toEqual([
+          "original",
+        ])
+        // The usage policy must reject before hitting any upstream service.
+        await status(403, base, "/usage/codex", oldKey)
+        await status(401, base, "/admin" + usageEvents, oldKey)
+        const allEvents = await request(base, "/admin" + usageEvents, admin)
+        expect(allEvents.status).toBe(200)
+        expect(await allEvents.json()).toMatchObject({ total: 2 })
+      }
+      await usageIsolation(nodeA.base)
+      await usageIsolation(nodeB.base)
+      // The legacy shared document may explicitly set false. This must not
+      // bypass the effective server policy either.
+      const legacy = createPostgresConfigStore(destination.href, encryptionKey)
+      try {
+        const current = await legacy.read()
+        await legacy.write(
+          {
+            ...current.config,
+            auth: { adminApiKey: admin, isolateApiKeyUsage: false },
+          },
+          current.revision,
+        )
+      } finally {
+        await legacy.close()
+      }
+      await usageIsolation(nodeB.base)
+      await status(409, nodeA.base, serverKeys, admin, "PUT", {
+        isolateApiKeyUsage: false,
+      })
+      await usageIsolation(nodeB.base)
+      const update = await request(nodeA.base, serverKeys, admin, "PUT", {
+        isolateApiKeyUsage: true,
+      })
+      expect(update.status).toBe(200)
+      expect(await update.json()).toMatchObject({ isolateApiKeyUsage: true })
+      await usageIsolation(nodeB.base)
 
       // PG never exposes a decrypted full document or lets admin OAuth actions
       // mutate only one node, but still authenticates before reporting the limit.
@@ -279,24 +389,49 @@ test.skipIf(!testUrl)(
       expect(masked.status).toBe(200)
       expect(await masked.json()).toEqual({
         adminApiKey: "",
-        apiKeys: [newKey],
+        apiKeys: [],
+        isolateApiKeyUsage: true,
       })
       await status(409, nodeA.base, legacyKeys, admin, "PUT", {
         adminApiKey: "should-not-change",
       })
+      for (const apiKeys of [[], ["another-key"]]) {
+        await status(409, nodeA.base, legacyKeys, admin, "PUT", { apiKeys })
+      }
+      await status(200, nodeB.base, protectedPath, newKey)
       const exchangeUpdate = await request(
         nodeB.base,
         legacyKeys,
         admin,
         "PUT",
         {
-          exchangeRates: { CNY: 7.25 },
+          exchangeRates: { CNY: 7.25, GBP: 0.8 },
         },
       )
       expect(exchangeUpdate.status).toBe(200)
       expect(await exchangeUpdate.json()).toMatchObject({
         adminApiKey: "",
-        exchangeRates: { CNY: 7.25 },
+        apiKeys: [],
+        exchangeRates: { CNY: 7.25, GBP: 0.8 },
+      })
+
+      await status(200, nodeA.base, "/admin/api-keys", admin, "PUT", {
+        id: "replacement",
+        key: newKey,
+        quota: { period: "month", amount: 50, currency: "GBP" },
+      })
+      const removal = await request(nodeB.base, legacyKeys, admin, "PUT", {
+        exchangeRates: null,
+      })
+      expect(removal.status).toBe(400)
+      expect(await removal.text()).toContain("Cannot remove currency 'GBP'")
+      const withRates = await readForm(nodeB.base)
+      expect(await saveForm(withRates.revision, {})).toMatchObject({
+        error: {
+          code: "validation",
+          message:
+            "Cannot remove currency 'GBP' while it is used by an API key spending limit",
+        },
       })
 
       const rotation = "/admin/api-keys/admin-key-rotation"
@@ -321,6 +456,11 @@ test.skipIf(!testUrl)(
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(8000),
         })
+      const collision = await rotate(nodeA.base, { currentKey: admin, newKey })
+      expect(collision.status).toBe(400)
+      expect(await collision.json()).toEqual({
+        error: { type: "admin_key_matches_client_key" },
+      })
       const attempted = { currentKey: admin, newKey: candidateA }
       const disallowedCases = [
         { body: attempted, origin: "https://example.test", status: 403 },

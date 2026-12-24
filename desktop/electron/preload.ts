@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { tokenUsageFilterArgs } from '../shared/token-usage-filters'
 import type {
   AppUpdateStatus,
+  ClientKeyOptionsQuery,
+  ClientKeyPageQuery,
   CopilotDeviceCodeInfo,
   ServerLogRecord,
   ThemePreference,
@@ -208,11 +210,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ),
   getServerAuthInfo: () => ipcRenderer.invoke('server:get-auth-info'),
   getManagedApiKeys: () => ipcRenderer.invoke('auth:get-managed-api-keys'),
+  getManagedApiKey: (id: string) =>
+    ipcRenderer.invoke('auth:get-managed-api-key', id),
+  getManagedApiKeyOptions: (query: ClientKeyOptionsQuery) =>
+    ipcRenderer.invoke('auth:get-managed-api-key-options', query),
+  getManagedApiKeyPage: (query: ClientKeyPageQuery) =>
+    ipcRenderer.invoke('auth:get-managed-api-key-page', query),
   saveManagedApiKey: (key: unknown) =>
     ipcRenderer.invoke('auth:save-managed-api-key', key),
   removeManagedApiKey: (id: string) =>
     ipcRenderer.invoke('auth:remove-managed-api-key', id),
-  getApiKeyQuotaUsage: () => ipcRenderer.invoke('auth:get-api-key-quota-usage'),
+  getApiKeyQuotaUsage: (ids?: string[]) =>
+    ipcRenderer.invoke('auth:get-api-key-quota-usage', ids),
   getServerKeys: () => ipcRenderer.invoke('auth:get-server-keys'),
   saveServerKeys: (keys: unknown) =>
     ipcRenderer.invoke('auth:save-server-keys', keys),

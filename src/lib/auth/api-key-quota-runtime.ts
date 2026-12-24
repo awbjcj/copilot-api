@@ -18,6 +18,7 @@ import {
   isTokenUsageStorageEnabled,
   isUsageStoreClosing,
   isUsageWorkerFailed,
+  markLedgerWriteFailed,
   registerUsageStoreResetHook,
   registerUsageStoreShutdownHook,
 } from "~/lib/token-usage/runtime"
@@ -96,7 +97,11 @@ export function trackApiKeyUsageWrite(options: {
         state?.ledger.add(id, costNanos, at)
       }
     } catch (error) {
-      if (id) quotaWriteFailed = true
+      // PG admission recovers after a successful ledger probe. Only SQLite
+      // needs to keep its in-memory quota state invalid until a reload.
+      if (process.env.COPILOT_API_POSTGRES_URL !== undefined)
+        markLedgerWriteFailed()
+      else if (id) quotaWriteFailed = true
       consola.warn("Failed to record token usage", error)
     }
   })()
@@ -203,7 +208,7 @@ function readQuotaBalance(
   }
 }
 
-async function readPostgresQuotaLedger(apiKeyId?: string) {
+async function readPostgresQuotaLedger(apiKeyId?: string | Array<string>) {
   const now = Date.now()
   const buckets = await getUsageWorker()
     .execute(
@@ -248,12 +253,12 @@ export async function getApiKeyQuotaUsage(
 
 // Create one reader per admin request. Share the same snapshot across all
 // keys, without caching balances between requests or changing admission.
-export function createApiKeyQuotaUsageReader() {
+export function createApiKeyQuotaUsageReader(ids?: Array<string>) {
   if (process.env.COPILOT_API_POSTGRES_URL === undefined)
     return getApiKeyQuotaUsage
   let pending: ReturnType<typeof readPostgresQuotaLedger> | undefined
   return async (key: GatewayApiKeyConfig) => {
-    pending ??= readPostgresQuotaLedger()
+    pending ??= readPostgresQuotaLedger(ids)
     const snapshot = await pending
     return formatQuotaUsage(key, readQuotaBalance(snapshot, key, snapshot.now))
   }
