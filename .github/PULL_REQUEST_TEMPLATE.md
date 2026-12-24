@@ -19,7 +19,7 @@ Resolve every BLOCKING finding and refresh the review before merging. -->
 
 ## Screenshots
 
-<!-- Required for desktop or pages/ UI changes. Otherwise remove this section. -->
+<!-- Required for desktop or Web Console UI changes; delete this section otherwise. -->
 
 ## Notes
 

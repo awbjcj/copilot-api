@@ -201,7 +201,12 @@ async function sendResponses(
     compactType === COMPACT_REQUEST
     || hasTerminalCompactionTrigger(upstreamPayload)
 
-  prepareUpstreamAttempt(payload.model)
+  prepareUpstreamAttempt(
+    payload.model,
+    undefined,
+    "responses",
+    payload.stream ? effectiveTransport : "http",
+  )
   if (payload.stream === true && effectiveTransport === "websocket") {
     clientSignal?.throwIfAborted()
     // A client-supplied parent may refer to history only the socket can see.

@@ -101,7 +101,6 @@ const en = {
     noAuth: 'Authentication disabled · dummy',
     noModelsForKey:
       'No models are available for this API key. Choose a different key or update its model permissions.',
-    keyNumber: 'Gateway key {{n}}',
     refresh: 'Refresh',
     loading: 'Checking…',
     configure: 'Configure client',
@@ -766,6 +765,38 @@ const en = {
       'Main request {{main}}\nSafeguard review {{review}}\nTotal {{total}}',
     tokenUsageTimingHint:
       'Generation time starts at thinking or first output and excludes Safeguard review. Speed is output tokens divided by generation time. Only valid completed requests contribute.',
+    traceList: 'Request history',
+    traceDetails: 'Request details',
+    traceSearch: 'Exact Trace ID',
+    traceOutcome: 'Outcome',
+    traceAll: 'All outcomes',
+    traceCompleted: 'Completed',
+    traceError: 'Failed',
+    traceCancelled: 'Cancelled',
+    traceNone: 'No matching requests',
+    traceMissing:
+      'Trace unavailable. It may have expired or recording was disabled.',
+    traceFailed: 'Could not load request traces',
+    traceExport: 'Export redacted JSON',
+    traceExportError: 'Export failed',
+    traceRequested: 'Requested model',
+    traceActual: 'Actual model',
+    traceMapping: 'Model mapping',
+    traceTimeline: 'Timeline',
+    traceFirst: 'First token',
+    traceSafeguard: 'Safeguard review',
+    traceOpenSafeguard: 'View Safeguard request',
+    traceGeneration: 'Generation',
+    traceAttempts: 'Attempts',
+    traceRetryKey: 'Switch account',
+    traceRetryModel: 'Switch target',
+    traceCooldown: 'Cooldown',
+    traceEnd: 'Request ended',
+    traceStream: 'Streaming',
+    traceNonStream: 'Non-streaming',
+    traceReload: 'Refresh',
+    traceClose: 'Close',
+    traceFilterHint: 'Request history includes all upstream accounts.',
     tokenUsageEvents: 'Event details',
     tokenUsageInput: 'Input',
     tokenUsageModel: 'Model',
@@ -1051,6 +1082,11 @@ const en = {
         description:
           'Map 3-letter ISO currencies to units per 1 USD (built-in defaults: CNY 6.7, EUR 0.92, JPY 150) for API key limits, provider pricing, and OpenCode model discovery.',
       },
+      requestTrace: {
+        label: 'Request traces',
+        description:
+          'Defaults to {"mode":"all","retentionDays":7}. Use errors for failures, cancellations and retries, or off to disable recording.',
+      },
       tokenUsageRetentionDays: {
         label: 'Token usage retention',
         description:
@@ -1174,6 +1210,24 @@ const en = {
     reload: 'Reload window',
   },
   webConsole: {
+    modelSearch: 'Search by ID, name or vendor',
+    modelVendor: 'Vendor',
+    modelDetails: 'Details',
+    modelJson: 'View JSON',
+    hideJson: 'Hide JSON',
+    modelsFailed: 'Could not load models. Refresh to try again.',
+    modelCopyFailed: 'Could not copy the ID. Select it to copy manually.',
+    modelMatches: '{{count}} of {{total}} models',
+    openConsole: 'Open Web Console',
+    readOnlyUsage: 'View usage only',
+    usageAccess:
+      'Use a regular API key. Leave it blank if authentication is disabled.',
+    usageAuthError: 'Enter a valid regular API key.',
+    usageError: 'Unable to load usage. Refresh to try again.',
+    usageInsecure:
+      'HTTP sends your API key in plaintext. Use HTTPS for remote access.',
+    changeKey: 'Switch API key',
+    isolatedUsage: 'Showing usage for this API key only',
     title: 'Copilot API Web Console',
     subtitle: 'Sign in with your gateway Admin API Key to manage this server.',
     insecureOrigin:

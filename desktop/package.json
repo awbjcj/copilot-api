@@ -1,6 +1,6 @@
 {
   "name": "copilot-api-desktop",
-  "version": "2.11.3",
+  "version": "2.11.4",
   "description": "Copilot API Desktop App",
   "author": "jeffreycao",
   "desktopName": "copilot-api.desktop",
@@ -60,11 +60,7 @@
       {
         "from": "../dist",
         "to": "server",
-        "filter": ["**/*.js"]
-      },
-      {
-        "from": "../pages",
-        "to": "pages"
+        "filter": ["**/*.js", "web/**/*"]
       },
       {
         "from": "build/server-package.json",

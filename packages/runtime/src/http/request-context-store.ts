@@ -8,6 +8,7 @@ import type {
 import type { RequestEventObserver } from "@copilot-api/core/types/gateway-plugins"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
 import type {
+  TraceDetail,
   RequestTiming,
   UpstreamQuotaTarget,
 } from "@copilot-api/core/types/token-usage"
@@ -47,6 +48,8 @@ export interface RequestContext {
   modelObserver?: Pick<RequestEventObserver, "setModel" | "setActualModel">
   pluginRequest?: RequestEventObserver
   requestTiming?: RequestTiming
+  trace?: TraceDetail
+  traceStarted?: number
 }
 
 const asyncLocalStorage = new AsyncLocalStorage<RequestContext>()

@@ -4,11 +4,12 @@ import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Window } from "happy-dom"
 
+import config from "../astro.config"
 import { platformFor, setupHome } from "../src/browser"
-import { command, copy, repository } from "../src/content"
+import { copy, repository } from "../src/content"
 import { resolveDesktop } from "../src/desktop"
 
-const base = "https://caozhiyuan.github.io/copilot-api/home/"
+const base = new URL(config.base ?? "/", config.site).href
 const dist = new URL("../dist/", import.meta.url)
 
 // Pages tests the exact build it will publish, including its release metadata.
@@ -16,6 +17,20 @@ beforeAll(async () => {
   if (process.env.WEBSITE_TEST_PREBUILT === "1") return
   await $`bun run build`.cwd(fileURLToPath(new URL("../", import.meta.url)))
 }, 120_000)
+
+test("both READMEs link directly to the Pages project root and its Chinese page", () => {
+  expect(base).toBe("https://caozhiyuan.github.io/copilot-api/")
+  for (const [file, path] of [
+    ["README.md", ""],
+    ["README.zh-CN.md", "zh/"],
+  ]) {
+    const readme = readFileSync(
+      new URL(`../../${file}`, import.meta.url),
+      "utf8",
+    )
+    expect(readme).toContain(`href="${base}${path}"`)
+  }
+})
 
 test("only complete desktop releases are advertised", () => {
   const local = resolveDesktop()
@@ -51,7 +66,13 @@ test("recommend only a supported desktop OS", () => {
 for (const lang of ["en", "zh-CN"] as const) {
   const path = lang === "en" ? "" : "zh/"
   const t = copy[lang]
-  test(`${lang} keeps Pages links under home and the dashboard at the root`, async () => {
+  test(`${lang} redirects old bookmarks to the corresponding project page`, () => {
+    const legacy = readFileSync(new URL(`home/${path}index.html`, dist), "utf8")
+    expect(legacy).toContain(`content="0;url=/copilot-api/${path}"`)
+    expect(legacy).toContain(`href="${base}${path}"`)
+  })
+
+  test(`${lang} serves the website directly under the Pages project root`, async () => {
     const win = new Window({
       url: base + path,
       settings: {
@@ -69,6 +90,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       )
       doc.documentElement.lang = lang
       expect(doc.title).toBe(t.title)
+      expect(doc.querySelector('meta[http-equiv="refresh"]')).toBeNull()
       expect(doc.querySelector(".network")?.getAttribute("aria-label")).toBe(
         t.diagram,
       )
@@ -89,7 +111,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       ).toBe(base + path)
       expect(
         doc.querySelector<HTMLAnchorElement>("footer a:nth-child(2)")?.href,
-      ).toBe(new URL("../", base).href)
+      ).toBe(`${repository}/blob/dev/docs/guides/${lang}/usage.md`)
       expect(
         doc.querySelector<HTMLAnchorElement>("header a[aria-label]")?.href,
       ).toBe(base + (path ? "" : "zh/"))
@@ -136,11 +158,13 @@ for (const lang of ["en", "zh-CN"] as const) {
       ).toHaveLength(2)
       expect(doc.querySelectorAll("#faq details")).toHaveLength(t.faq.length)
       expect(doc.querySelectorAll("figure img")).toHaveLength(t.tabs.length)
-      for (const img of doc.querySelectorAll("figure img")) {
-        const src = img.getAttribute("src")!
-        expect(src.startsWith("/copilot-api/home/")).toBe(true)
+      for (const asset of doc.querySelectorAll(
+        'figure img, script[src], link[rel="stylesheet"]',
+      )) {
+        const src = asset.getAttribute("src") ?? asset.getAttribute("href")!
+        expect(src.startsWith("/copilot-api/")).toBe(true)
         expect(
-          existsSync(new URL(src.slice("/copilot-api/home/".length), dist)),
+          existsSync(new URL(src.slice("/copilot-api/".length), dist)),
         ).toBe(true)
       }
       for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(
@@ -159,7 +183,15 @@ for (const lang of ["en", "zh-CN"] as const) {
         },
       }
       setupHome(doc, browser as unknown as Navigator)
+      const [firstAction, desktop, docker] =
+        doc.querySelectorAll(".actions > *")
+      expect(firstAction.getAttribute("href")).toBe("#start")
+      expect(firstAction.textContent).toContain("npx / bunx")
       const download = doc.querySelector<HTMLAnchorElement>("#download")!
+      expect(desktop.contains(download)).toBe(true)
+      expect(docker.getAttribute("href")).toBe(
+        `${repository}/blob/dev/docs/guides/${lang}/docker.md`,
+      )
       expect(download.href).toStartWith(repository + "/releases/download/v")
       expect(download.href).toEndWith(".exe")
       expect(download.textContent).toContain("Windows")
@@ -176,13 +208,25 @@ for (const lang of ["en", "zh-CN"] as const) {
       )
       expect(menu.open).toBe(false)
       menu.open = true
-      doc.getElementById("copy")!.click()
-      await Promise.resolve()
-      expect(menu.open).toBe(false)
-      expect(copied).toBe(command)
-      expect(doc.getElementById("status")?.textContent).toBe(
-        path ? t.failed : t.copied,
+      const buttons = doc.querySelectorAll<HTMLButtonElement>(
+        "#start .command button",
       )
+      expect(buttons).toHaveLength(2)
+      const expected = [
+        "npx @jeffreycao/copilot-api@latest start",
+        "bunx --bun @jeffreycao/copilot-api start",
+      ]
+      for (const [index, button] of buttons.entries()) {
+        const runner = expected[index].split(" ")[0]
+        expect(button.getAttribute("aria-label")).toContain(runner)
+        button.click()
+        await Promise.resolve()
+        expect(menu.open).toBe(false)
+        expect(copied).toBe(expected[index])
+        expect(doc.getElementById("status")?.textContent).toBe(
+          path ? t.failed : `${t.copied} (${runner})`,
+        )
+      }
     } finally {
       await win.happyDOM.close()
     }

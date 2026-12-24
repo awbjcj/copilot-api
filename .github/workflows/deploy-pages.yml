@@ -4,7 +4,6 @@ on:
   push:
     branches: [dev]
     paths:
-      - "pages/**"
       - "website/**"
       - "docs/screenshots/**"
       - "desktop/assets/tray-icon-colored.svg"
@@ -58,7 +57,7 @@ jobs:
 
       - uses: ./.github/actions/setup-workspace
 
-      - name: Build website alongside the existing dashboard
+      - name: Build website
         env:
           GH_TOKEN: ${{ github.token }}
           ASTRO_TELEMETRY_DISABLED: "1"
@@ -67,8 +66,6 @@ jobs:
           DESKTOP_RELEASES="$releases" bun run build:website
           bun run --cwd website typecheck
           WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests
-          cp -R pages "$RUNNER_TEMP/site"
-          cp -R website/dist "$RUNNER_TEMP/site/home"
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -76,7 +73,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ${{ runner.temp }}/site
+          path: website/dist
 
       - name: Deploy to GitHub Pages
         id: deployment

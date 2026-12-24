@@ -5,17 +5,13 @@
 **没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 DeepSeek API Key 把 Claude Code 接到 DeepSeek。
 
 <p align="center">
-  <strong><a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a></strong> &middot;
-  <a href="https://caozhiyuan.github.io/copilot-api/home/zh/">中文官网</a> &middot;
-  <a href="#desktop-app">观看演示</a> &middot;
-  <a href="#cli">命令行</a> &middot;
+  <a href="#cli">用 npx / bunx 启动</a> &middot;
+  <a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a> &middot;
   <a href="docs/guides/zh-CN/docker.md#using-with-docker">Docker</a> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/zh/">中文官网</a> &middot;
+  <a href="#desktop-app">观看演示</a> &middot;
   <a href="docs/guides/zh-CN/README.md">项目文档</a> &middot;
   <a href="README.md">English</a>
-</p>
-
-<p align="center">
-  Windows x64 (.exe) &middot; macOS Apple Silicon (.dmg) &middot; Linux x64 (.AppImage)
 </p>
 
 <p align="center">
@@ -24,7 +20,7 @@
   <a href="https://github.com/caozhiyuan/copilot-api/stargazers"><img src="https://img.shields.io/github/stars/caozhiyuan/copilot-api.svg" alt="GitHub stars"></a>
   <a href="https://x.com/JeffreyCao0"><img src="https://img.shields.io/badge/X-@JeffreyCao0-000000?logo=x&logoColor=white" alt="在 X 上关注 @JeffreyCao0"></a>
   <a href="https://bun.sh"><img src="https://img.shields.io/badge/Bun-%3E%3D1.4.4-orange.svg" alt="Bun >= 1.4.4"></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node-22%20%7C%2024%20%7C%2026-green.svg" alt="Node.js 22、24 或 26，需安装安全更新"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node-22%20%7C%2024%20%7C%2026-green.svg" alt="Node.js 22、24 或 26"></a>
 </p>
 
 <p align="center">
@@ -45,29 +41,14 @@
 
 ## 快速开始
 
-### 桌面端
-
-1. [下载并安装 Copilot API](docs/guides/zh-CN/desktop.md#electron-desktop-app)。桌面端已内置 Node.js，无需单独安装。
-2. 登录账号或填写模型服务的 API Key，启动网关。在「客户端接入」里选择已安装的编程助手和模型，应用配置。
-3. 重启编程助手，发送一条消息。在仪表盘查看这次请求和 Token 用量。
-
 <a id="cli"></a>
 
 ### 命令行
 
-请使用已安装下述安全更新的 **Node.js 22.x、24.x 或 26.x**（npx），或 **Bun >= 1.4.4**。使用 GitHub Copilot 时需要相应订阅；也可以配置其他 provider 独立运行。
-
-> [!WARNING]
-> **CVE-2026-111497 安全提示：** 受影响的 Node.js 和 Bun 内置 Brotli 解码器存在内存破坏及远程代码执行风险。请将 Node.js 22.x 升级至 **22.23.4 或更高版本**、24.x 升级至 **24.22.1 或更高版本**，或 26.x 升级至 **26.12.1 或更高版本**；Bun 请升级至 **1.4.4 或更高版本**。升级后重启网关；Docker 部署请使用修复后的运行时重新构建并部署镜像。详见 [Node.js 安全公告](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases)和 [Bun 安全公告](https://github.com/oven-sh/bun/security/advisories/GHSA-663w-cv8g-jj2p)。
+使用 `npx` 需要 Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`，使用 `bunx` 需要 Bun 1.4.4 或更高版本。只有使用 GitHub Copilot 时才需要 Copilot 订阅。
 
 ```sh
 npx @jeffreycao/copilot-api@latest start
-```
-
-服务默认监听 `http://localhost:4141`。也可以先登录 GitHub Copilot 或配置第三方 provider：
-
-```sh
-npx @jeffreycao/copilot-api@latest auth login
 ```
 
 也可以使用 Bun >= 1.4.4 运行，可获得更好的性能：
@@ -81,13 +62,29 @@ bunx --bun @jeffreycao/copilot-api start
 > [!NOTE]
 > 使用企业 HTTPS 代理？`npx` 会自动信任系统 CA 证书。使用 Bun 时，需在运行 `bunx --bun` 前设置 `NODE_USE_SYSTEM_CA=1`（bash/zsh：`export NODE_USE_SYSTEM_CA=1`；PowerShell：`$env:NODE_USE_SYSTEM_CA="1"`）。桌面应用会自动设置。
 
+服务默认监听 `http://localhost:4141`。也可以先登录 GitHub Copilot 或配置第三方 provider：
+
+```sh
+npx @jeffreycao/copilot-api@latest auth login
+```
+
 验证网关已启动：
 
 ```sh
 curl http://localhost:4141/v1/models
 ```
 
-接下来可选择 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南，也可通过 [Docker](docs/guides/zh-CN/docker.md#using-with-docker) 运行。
+接下来可查看 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南。
+
+### 桌面端
+
+1. [下载并安装 Copilot API](docs/guides/zh-CN/desktop.md#electron-desktop-app)。桌面端已内置 Node.js，无需单独安装。
+2. 登录账号或填写模型服务的 API Key，启动网关。在「客户端接入」里选择已安装的编程助手和模型，应用配置。
+3. 重启编程助手，发送一条消息。在仪表盘查看这次请求和 Token 用量。
+
+### Docker
+
+按照 [Docker 部署指南](docs/guides/zh-CN/docker.md#using-with-docker) 使用 Docker Compose 启动网关。
 
 ## 桌面应用与内置 Web 管理台
 
@@ -119,7 +116,7 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 
 ### 内置 Web 管理台
 
-在网关所在的机器上打开 <http://localhost:4141/console>，使用 `config.json` 中的 `auth.adminApiKey` 登录。Docker 部署的配置文件位于 `/data/config.json`。如果只需查看用量，可以打开 `/usage-viewer`。
+在网关所在的机器上打开 <http://localhost:4141/console>，使用 `config.json` 中的 `auth.adminApiKey` 登录。Docker 部署的配置文件位于 `/data/config.json`。只需查看用量时，在登录页选择「仅查看用量」或打开 [只读用量页](http://localhost:4141/console/usage)，按需填写普通 API Key。桌面端启动服务后，可在看板的「服务地址」旁打开 Web 管理台。
 
 - **远程访问**时，请使用 HTTPS 反向代理，例如 `https://gateway.example.com/console`。通过 HTTP 远程登录会明文传输 Admin Key。
 - **接入编程助手**时，可复制或下载 Codex、Claude Code、OpenCode、DeepSeek Harness 和 AGY CLI 的配置及终端命令。使用 Agent Skills 前，请先运行生成的环境变量命令，再启动 Codex 或 Claude Code。

@@ -28,7 +28,6 @@ import { createConsoleRoutes } from "./routes/console/route"
 import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
-import fsPromises from "node:fs/promises"
 
 import {
   createAuthMiddleware,
@@ -53,7 +52,7 @@ import { providerMessageRoutes } from "./routes/provider/messages/route"
 import { providerModelRoutes } from "./routes/provider/models/route"
 import { providerResponsesRoutes } from "./routes/provider/responses/route"
 import { responsesRoutes } from "./routes/responses/route"
-import { tokenUsageRoute } from "./routes/token-usage/route"
+import { requestTraceRoute, tokenUsageRoute } from "./routes/token-usage/route"
 import { usageRoute } from "./routes/usage/route"
 import { videoRoutes } from "./routes/videos/route"
 import {
@@ -81,29 +80,6 @@ function resolveSameOriginCorsOrigin(
   } catch {
     return null
   }
-}
-
-let cachedUsageViewerHtml: Promise<string> | null = null
-
-function readUsageViewerHtml(): Promise<string> {
-  const usageViewerFileUrl = new URL("../pages/index.html", import.meta.url)
-  if (process.env.NODE_ENV !== "production") {
-    return fsPromises.readFile(usageViewerFileUrl, "utf8")
-  }
-
-  if (!cachedUsageViewerHtml) {
-    const pending: Promise<string> = fsPromises
-      .readFile(usageViewerFileUrl, "utf8")
-      .catch((error: unknown) => {
-        if (cachedUsageViewerHtml === pending) {
-          cachedUsageViewerHtml = null
-        }
-        throw error
-      })
-    cachedUsageViewerHtml = pending
-  }
-
-  return cachedUsageViewerHtml
 }
 
 export function createServer(options: CreateServerOptions = {}): Hono {
@@ -176,12 +152,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
     "*",
     createAuthMiddleware({
       getApiKeys: options.getApiKeys,
-      allowUnauthenticatedPaths: [
-        "/",
-        "/health",
-        "/usage-viewer",
-        "/usage-viewer/",
-      ],
+      allowUnauthenticatedPaths: ["/", "/health"],
       shouldSkipPath: (path, method) =>
         path.startsWith("/admin/")
         || ((method === "GET" || method === "HEAD")
@@ -242,12 +213,6 @@ export function createServer(options: CreateServerOptions = {}): Hono {
 
   server.get("/", (c) => c.text("Server running"))
   server.route("/health", createHealthRoute({ startedAtMs: serverStartedAtMs }))
-  server.get("/usage-viewer", async (c) => {
-    c.header("X-Content-Type-Options", "nosniff")
-    c.header("X-Frame-Options", "DENY")
-    return c.html(await readUsageViewerHtml())
-  })
-  server.get("/usage-viewer/", (c) => c.redirect("/usage-viewer", 301))
   server.route(
     "/console",
     createConsoleRoutes({ webDir: options.consoleWebDir }),
@@ -277,6 +242,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/admin/usage", usageRoute)
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
+  server.route("/admin/token-usage/traces", requestTraceRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
   server.route("/admin/copilot-accounts", copilotAccountAdminRoutes)
   server.route("/admin/clients", clientsAdminRoutes)
