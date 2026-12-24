@@ -113,7 +113,16 @@ interface ResponsesRequestOptions {
   allowCompactionHttpFallback?: boolean
 }
 
-export const createResponses = async (
+export const createResponses = (
+  payload: ResponsesPayload,
+  options: ResponsesRequestOptions,
+) =>
+  withRequestCopilotState((selected) =>
+    sendResponses(selected, payload, options),
+  )
+
+async function sendResponses(
+  selected: State,
   payload: ResponsesPayload,
   {
     vision,
@@ -126,180 +135,174 @@ export const createResponses = async (
     clientSignal,
     allowCompactionHttpFallback,
   }: ResponsesRequestOptions,
-): Promise<CreateResponsesReturn> => {
-  return await withRequestCopilotState(async (selected) => {
-    // Snapshot mutable shared credentials across uploads. Personal grants are
-    // immutable and must retain their identity for retry and socket checks.
-    const runtime = selected.accountId ? selected : { ...selected }
-    if (!runtime.copilotToken) throw new Error("Copilot token not found")
+): Promise<CreateResponsesReturn> {
+  // Snapshot mutable shared credentials across uploads. Personal grants are
+  // immutable and must retain their identity for retry and socket checks.
+  const runtime = selected.accountId ? selected : { ...selected }
+  if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
-    // Capture baseUrl alongside the auth headers so fallback never pairs an old
-    // token with a refreshed host.
-    const baseUrl = copilotBaseUrl(runtime)
-    const headers: Record<string, string> = {
-      ...copilotHeaders(runtime, requestId, vision),
-      "x-initiator": initiator,
+  // Capture baseUrl alongside the auth headers so fallback never pairs an old
+  // token with a refreshed host.
+  const baseUrl = copilotBaseUrl(runtime)
+  const headers: Record<string, string> = {
+    ...copilotHeaders(runtime, requestId, vision),
+    "x-initiator": initiator,
+  }
+
+  prepareInteractionHeaders(
+    sessionId,
+    Boolean(subagentMarker),
+    headers,
+    runtime,
+  )
+
+  prepareForCompact(headers, compactType, runtime)
+
+  // service_tier is not supported by github copilot
+  payload.service_tier = undefined
+  let upstreamPayload = omitUnsupportedCopilotInclude(payload)
+  const maxOutputTokens = upstreamPayload.max_output_tokens
+  if (
+    typeof maxOutputTokens === "number"
+    && Number.isInteger(maxOutputTokens)
+    && maxOutputTokens > 0
+    && maxOutputTokens < COPILOT_RESPONSES_MIN_OUTPUT_TOKENS
+  ) {
+    upstreamPayload = {
+      ...upstreamPayload,
+      max_output_tokens: COPILOT_RESPONSES_MIN_OUTPUT_TOKENS,
     }
+  }
 
-    prepareInteractionHeaders(
-      sessionId,
-      Boolean(subagentMarker),
-      headers,
+  const transportConfig = getUpstreamTransportConfig()
+  const prepareAttachments = async () => {
+    if (runtime.accountId) await validateAttachmentGrant(runtime)
+    const prepared = await prepareCopilotResponsesAttachments(upstreamPayload, {
+      baseUrl,
       runtime,
-    )
+      timeoutMs: transportConfig.headersTimeoutMs,
+      clientSignal,
+    })
+    if (runtime.accountId) await validateAttachmentGrant(runtime)
+    return prepared
+  }
+  const preparedAttachments =
+    vision && getConfig().useCopilotResponsesImageUploads === true ?
+      await prepareAttachments()
+    : undefined
+  const outgoingPayload = preparedAttachments?.payload ?? upstreamPayload
 
-    prepareForCompact(headers, compactType, runtime)
+  consola.log(`<-- model: ${payload.model}`)
 
-    // service_tier is not supported by github copilot
-    payload.service_tier = undefined
-    let upstreamPayload = omitUnsupportedCopilotInclude(payload)
-    const maxOutputTokens = upstreamPayload.max_output_tokens
-    if (
-      typeof maxOutputTokens === "number"
-      && Number.isInteger(maxOutputTokens)
-      && maxOutputTokens > 0
-      && maxOutputTokens < COPILOT_RESPONSES_MIN_OUTPUT_TOKENS
-    ) {
-      upstreamPayload = {
-        ...upstreamPayload,
-        max_output_tokens: COPILOT_RESPONSES_MIN_OUTPUT_TOKENS,
-      }
-    }
+  const effectiveTransport =
+    compactType === COMPACT_REQUEST ? "http" : transport
+  // Only an explicit compaction can replace the discarded state with a new summary.
+  const isCompaction =
+    compactType === COMPACT_REQUEST
+    || hasTerminalCompactionTrigger(upstreamPayload)
 
-    const transportConfig = getUpstreamTransportConfig()
-    const prepareAttachments = async () => {
-      if (runtime.accountId) await validateAttachmentGrant(runtime)
-      const prepared = await prepareCopilotResponsesAttachments(
-        upstreamPayload,
-        {
-          baseUrl,
-          runtime,
-          timeoutMs: transportConfig.headersTimeoutMs,
-          clientSignal,
-        },
-      )
-      if (runtime.accountId) await validateAttachmentGrant(runtime)
-      return prepared
-    }
-    const preparedAttachments =
-      vision && getConfig().useCopilotResponsesImageUploads === true ?
-        await prepareAttachments()
+  prepareUpstreamAttempt(payload.model)
+  if (payload.stream === true && effectiveTransport === "websocket") {
+    clientSignal?.throwIfAborted()
+    // A client-supplied parent may refer to history only the socket can see.
+    const canFallBack =
+      allowCompactionHttpFallback
+      && upstreamPayload.previous_response_id == null
+    const continuationSession = getResponsesContinuationSession()
+    let sentPayload: ResponsesPayload | undefined
+    const onSentPayload =
+      preparedAttachments ?
+        (sent: ResponsesPayload | undefined) => {
+          sentPayload = sent
+        }
       : undefined
-    const outgoingPayload = preparedAttachments?.payload ?? upstreamPayload
-
-    consola.log(`<-- model: ${payload.model}`)
-
-    const effectiveTransport =
-      compactType === COMPACT_REQUEST ? "http" : transport
-
-    // Only an explicit compaction can replace discarded state with a new summary.
-    const isCompaction =
-      compactType === COMPACT_REQUEST
-      || hasTerminalCompactionTrigger(upstreamPayload)
-
-    prepareUpstreamAttempt(payload.model)
-    if (payload.stream === true && effectiveTransport === "websocket") {
-      clientSignal?.throwIfAborted()
-      // A client-supplied parent may refer to history only the socket can see.
-      const canFallBack =
-        allowCompactionHttpFallback
-        && upstreamPayload.previous_response_id == null
-      const continuationSession = getResponsesContinuationSession()
-      let sentPayload: ResponsesPayload | undefined
-      const onSentPayload =
-        preparedAttachments ?
-          (sent: ResponsesPayload | undefined) => {
-            sentPayload = sent
-          }
-        : undefined
-      const createStream = (streamPayload: ResponsesPayload) => {
-        const source = createPooledResponsesWebSocketStream(
-          {
-            ...prepareResponsesWebSocketRequest(streamPayload, headers, {
+    const createStream = (streamPayload: ResponsesPayload) => {
+      const source = createPooledResponsesWebSocketStream(
+        {
+          ...prepareResponsesWebSocketRequest(streamPayload, headers, {
+            baseUrl,
+            runtime,
+            requestId,
+            subagentMarker,
+          }),
+          onSentPayload,
+        },
+        clientSignal,
+        continuationSession,
+        canFallBack ?
+          () =>
+            streamOversizedCompactionOverHttp(
               baseUrl,
-              runtime,
-              requestId,
-              subagentMarker,
-            }),
-            onSentPayload,
-          },
-          clientSignal,
-          continuationSession,
-          canFallBack ?
-            () =>
-              streamOversizedCompactionOverHttp(
-                baseUrl,
-                streamPayload,
-                headers,
-                clientSignal,
-                Boolean(runtime.accountId),
-                onSentPayload,
-              )
-          : undefined,
-        )
-        return runtime.accountId ?
-            validateWebSocketGrant(runtime, source)
-          : source
-      }
-      const createAttemptStream = (streamPayload: ResponsesPayload) => {
-        const source = createStream(streamPayload)
-        return isCompaction ?
-            retryRejectedInputItemState(
-              source,
-              () => {
-                const retryPayload = omitCopilotInputItemState(streamPayload)
-                return retryPayload && createStream(retryPayload)
-              },
+              streamPayload,
+              headers,
               clientSignal,
+              Boolean(runtime.accountId),
+              onSentPayload,
             )
-          : hintRejectedInputItemState(source)
-      }
-      const source = createAttemptStream(outgoingPayload)
-      const stream =
-        preparedAttachments ?
-          retryRejectedAttachmentStream(
+        : undefined,
+      )
+      return runtime.accountId ?
+          validateWebSocketGrant(runtime, source)
+        : source
+    }
+    const createAttemptStream = (streamPayload: ResponsesPayload) => {
+      const source = createStream(streamPayload)
+      return isCompaction ?
+          retryRejectedInputItemState(
             source,
-            () =>
-              getSentCopilotResponsesAttachments(
-                preparedAttachments,
-                sentPayload,
-              ),
-            async (rejected) => {
-              if (!(await discardCopilotAttachments(rejected))) return undefined
-              const retried = await prepareAttachments()
-              if (!hasChangedCopilotAttachments(rejected, retried)) {
-                return undefined
-              }
-              return createAttemptStream(retried?.payload ?? upstreamPayload)
+            () => {
+              const retryPayload = omitCopilotInputItemState(streamPayload)
+              return retryPayload && createStream(retryPayload)
             },
             clientSignal,
           )
-        : source
-      if (runtime.accountId) return stream
-      const credential = await getCopilotQuotaCredential(payload.model)
-      return credential ? observeResponsesQuota(stream, credential) : stream
+        : hintRejectedInputItemState(source)
     }
-
-    return await createHttpResponses(
-      baseUrl,
-      outgoingPayload,
-      headers,
-      clientSignal,
-      runtime,
-      {
-        canRetryRejectedInputItems: isCompaction,
-        hintRejectedInputItems: !isCompaction,
-        attachmentRetry:
-          preparedAttachments ?
-            {
-              originalPayload: upstreamPayload,
-              prepared: preparedAttachments,
-              reprepare: prepareAttachments,
+    const source = createAttemptStream(outgoingPayload)
+    const stream =
+      preparedAttachments ?
+        retryRejectedAttachmentStream(
+          source,
+          () =>
+            getSentCopilotResponsesAttachments(
+              preparedAttachments,
+              sentPayload,
+            ),
+          async (rejected) => {
+            if (!(await discardCopilotAttachments(rejected))) return undefined
+            const retried = await prepareAttachments()
+            if (!hasChangedCopilotAttachments(rejected, retried)) {
+              return undefined
             }
-          : undefined,
-      },
-    )
-  })
+            return createAttemptStream(retried?.payload ?? upstreamPayload)
+          },
+          clientSignal,
+        )
+      : source
+    if (runtime.accountId) return stream
+    const credential = await getCopilotQuotaCredential(payload.model)
+    return credential ? observeResponsesQuota(stream, credential) : stream
+  }
+
+  return await createHttpResponses(
+    baseUrl,
+    outgoingPayload,
+    headers,
+    clientSignal,
+    runtime,
+    {
+      canRetryRejectedInputItems: isCompaction,
+      hintRejectedInputItems: !isCompaction,
+      attachmentRetry:
+        preparedAttachments ?
+          {
+            originalPayload: upstreamPayload,
+            prepared: preparedAttachments,
+            reprepare: prepareAttachments,
+          }
+        : undefined,
+    },
+  )
 }
 
 async function validateAttachmentGrant(runtime: State): Promise<void> {

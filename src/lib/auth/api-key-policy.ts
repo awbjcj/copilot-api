@@ -13,6 +13,7 @@ import {
   type ApiKeyRateLimitLease,
 } from "./api-key-rate-limit"
 import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
+import { checkPersonalCopilotPath } from "./personal-copilot-auth"
 import { recordVsdaAdmission } from "../http/vsda-metrics"
 
 function rateLimitHeaderEntries(
@@ -153,20 +154,6 @@ async function checkApiKeyQuota(
   }
 }
 
-const personalCopilotPaths = new Map<string, string>([
-  ["/v1/responses", "POST"],
-  ["/responses", "POST"],
-  ["/v1/messages", "POST"],
-  ["/v1/chat/completions", "POST"],
-  ["/chat/completions", "POST"],
-  ["/v1/models", "GET"],
-  ["/models", "GET"],
-  ["/v1/embeddings", "POST"],
-  ["/embeddings", "POST"],
-  ["/usage", "GET"],
-  ["/usage/github-copilot", "GET"],
-])
-
 function unavailableRateLimitResponse(c: Context): Response {
   return c.json(
     {
@@ -201,21 +188,9 @@ export const postgresUsageAdmission: MiddlewareHandler = async (c, next) => {
 export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
   const store = requestContext.getStore()
   const key = store?.apiKey
-  if (
-    key?.copilotOnly
-    && personalCopilotPaths.get(c.req.path) !== c.req.method
-  ) {
-    return c.json(
-      {
-        error: {
-          message:
-            "Only GitHub Copilot endpoints are available for this API key",
-          type: "permission_error",
-          code: "provider_not_allowed",
-        },
-      },
-      403,
-    )
+  if (key?.copilotOnly) {
+    const rejection = checkPersonalCopilotPath(c)
+    if (rejection) return rejection
   }
   if (
     !key?.copilotOnly

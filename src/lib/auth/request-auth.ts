@@ -6,11 +6,6 @@ import {
 import type { Context, MiddlewareHandler } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
 
-import {
-  copilotAccounts,
-  PERSONAL_COPILOT_KEY_PREFIX,
-} from "./copilot-accounts-store"
-import { getCopilotAccountConfig } from "./copilot-account-config"
 import { getConfig } from "@copilot-api/runtime/config"
 import {
   type GatewayApiKeyConfig,
@@ -19,6 +14,8 @@ import {
   normalizeApiKeys,
 } from "@copilot-api/runtime/config/api-key-config"
 import { requestContext } from "../http/request-context"
+import { PERSONAL_COPILOT_KEY_PREFIX } from "./copilot-accounts-store"
+import { authenticatePersonalCopilotKey } from "./personal-copilot-auth"
 
 export { normalizeApiKeys }
 
@@ -136,39 +133,13 @@ export function createAuthMiddleware(
       return next()
     }
 
+    // Reserved credentials must never fall through to public paths or shared lookup.
     const bearer = extractRequestApiKey(c)
     if (bearer?.startsWith(PERSONAL_COPILOT_KEY_PREFIX)) {
       if (options.allowPersonalCopilotKeys === false)
         return createUnauthorizedResponse(c)
-      if (!getCopilotAccountConfig().configured) {
-        return createUnauthorizedResponse(c, "copilot_upstream_auth_failed")
-      }
-      const context = requestContext.getStore()
-      const key = await copilotAccounts.findApiKey(bearer)
-      if (!context || !key)
-        return createUnauthorizedResponse(c, "personal_copilot_key_invalid")
-      if (
-        key.revoked_at_ms !== null
-        || !key.enabled
-        || key.status === "revoked"
-      ) {
-        return createUnauthorizedResponse(c, "copilot_account_revoked")
-      }
-      if (key.status !== "active") {
-        return createUnauthorizedResponse(c, "copilot_upstream_auth_failed")
-      }
-      context.apiKey = {
-        id: key.id,
-        key: "",
-        name: key.label ?? undefined,
-        enabled: true,
-        allowedModels: ["github-copilot/*"],
-        copilotAccountId: key.account_id,
-        copilotOnly: true,
-      }
-      c.header("X-API-Key-Usage-Isolated", "true")
-      copilotAccounts.touchApiKey(key.id, key.account_id)
-      return next()
+      const error = await authenticatePersonalCopilotKey(c, bearer)
+      return error ? createUnauthorizedResponse(c, error) : next()
     }
     if (
       shouldSkipPath(c.req.path, c.req.method)

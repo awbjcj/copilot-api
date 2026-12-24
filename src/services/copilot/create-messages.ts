@@ -3,6 +3,7 @@ import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import { events } from "fetch-event-stream"
 
 import type { CompactType } from "@copilot-api/runtime/http/compact"
+import type { State } from "@copilot-api/runtime/state"
 import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type {
   AnthropicMessagesPayload,
@@ -77,106 +78,116 @@ export const buildAnthropicBetaHeader = (
   return undefined
 }
 
-export const createMessages = async (
+interface MessagesRequestOptions {
+  anthropicVersionHeader?: string
+  clientSignal?: AbortSignal
+  subagentMarker?: SubagentMarker | null
+  requestId: string
+  sessionId?: string
+  compactType?: CompactType
+}
+
+export const createMessages = (
   payload: AnthropicMessagesPayload,
   anthropicBetaHeader: string | undefined,
-  options: {
-    anthropicVersionHeader?: string
-    clientSignal?: AbortSignal
-    subagentMarker?: SubagentMarker | null
-    requestId: string
-    sessionId?: string
-    compactType?: CompactType
-  },
-): Promise<CreateMessagesReturn> => {
-  return await withRequestCopilotState(async (runtime) => {
-    if (!runtime.copilotToken) throw new Error("Copilot token not found")
+  options: MessagesRequestOptions,
+) =>
+  withRequestCopilotState((runtime) =>
+    sendMessages(runtime, payload, anthropicBetaHeader, options),
+  )
 
-    const enableVision = payload.messages.some((message) => {
-      if (!Array.isArray(message.content)) return false
-      return message.content.some(
-        (block) =>
-          block.type === "image"
-          || (block.type === "tool_result"
-            && Array.isArray(block.content)
-            && block.content.some((inner) => inner.type === "image")),
-      )
-    })
+async function sendMessages(
+  runtime: State,
+  payload: AnthropicMessagesPayload,
+  anthropicBetaHeader: string | undefined,
+  options: MessagesRequestOptions,
+): Promise<CreateMessagesReturn> {
+  if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
-    let isInitiateRequest = false
-    const lastMessage = payload.messages.at(-1)
-    if (lastMessage?.role === "user") {
-      isInitiateRequest =
-        Array.isArray(lastMessage.content) ?
-          lastMessage.content.some((block) => block.type !== "tool_result")
-        : true
-    }
-
-    const headers: Record<string, string> = {
-      ...copilotHeaders(runtime, options.requestId, enableVision),
-      "x-initiator": isInitiateRequest ? "user" : "agent",
-    }
-
-    prepareInteractionHeaders(
-      options.sessionId,
-      Boolean(options.subagentMarker),
-      headers,
-      runtime,
+  const enableVision = payload.messages.some((message) => {
+    if (!Array.isArray(message.content)) return false
+    return message.content.some(
+      (block) =>
+        block.type === "image"
+        || (block.type === "tool_result"
+          && Array.isArray(block.content)
+          && block.content.some((inner) => inner.type === "image")),
     )
-
-    prepareForCompact(headers, options.compactType, runtime)
-
-    // align with vscode copilot extension anthropic-beta
-    const anthropicBeta = buildAnthropicBetaHeader(
-      anthropicBetaHeader,
-      payload.thinking,
-      payload.model,
-    )
-    if (anthropicBeta) {
-      headers["anthropic-beta"] = anthropicBeta
-    }
-
-    if (isOpencodeOauthApp(runtime)) {
-      headers["anthropic-version"] = "2023-06-01"
-    } else if (requestContext.getStore()?.isClaudeCode) {
-      headers["anthropic-version"] =
-        options.anthropicVersionHeader ?? "2023-06-01"
-      prepareMessageProxyHeaders(headers, runtime)
-    }
-
-    consola.log(`<-- model: ${payload.model}`)
-
-    const transportConfig = getUpstreamTransportConfig()
-    prepareUpstreamAttempt(payload.model)
-    const response = await fetchUpstreamWithLifecycle(
-      `${copilotBaseUrl(runtime)}/v1/messages`,
-      {
-        method: "POST",
-        headers,
-        redirect: runtime.accountId ? "error" : undefined,
-        body: JSON.stringify(withoutMessagesSafeguards(payload)),
-      },
-      {
-        clientSignal: options.clientSignal,
-        headersTimeoutMs: transportConfig.headersTimeoutMs,
-        streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-      },
-    )
-
-    logCopilotRateLimits(response.headers)
-
-    if (!response.ok) {
-      if (!runtime.accountId) {
-        await observeCopilotHttpQuota(response, payload.model)
-        consola.error("Failed to create messages", response)
-      }
-      throw new CopilotUpstreamError("Failed to create messages", response)
-    }
-
-    if (payload.stream) {
-      return events(response)
-    }
-
-    return (await response.json()) as AnthropicResponse
   })
+
+  let isInitiateRequest = false
+  const lastMessage = payload.messages.at(-1)
+  if (lastMessage?.role === "user") {
+    isInitiateRequest =
+      Array.isArray(lastMessage.content) ?
+        lastMessage.content.some((block) => block.type !== "tool_result")
+      : true
+  }
+
+  const headers: Record<string, string> = {
+    ...copilotHeaders(runtime, options.requestId, enableVision),
+    "x-initiator": isInitiateRequest ? "user" : "agent",
+  }
+
+  prepareInteractionHeaders(
+    options.sessionId,
+    Boolean(options.subagentMarker),
+    headers,
+    runtime,
+  )
+
+  prepareForCompact(headers, options.compactType, runtime)
+
+  // align with vscode copilot extension anthropic-beta
+  const anthropicBeta = buildAnthropicBetaHeader(
+    anthropicBetaHeader,
+    payload.thinking,
+    payload.model,
+  )
+  if (anthropicBeta) {
+    headers["anthropic-beta"] = anthropicBeta
+  }
+
+  if (isOpencodeOauthApp(runtime)) {
+    headers["anthropic-version"] = "2023-06-01"
+  } else if (requestContext.getStore()?.isClaudeCode) {
+    headers["anthropic-version"] =
+      options.anthropicVersionHeader ?? "2023-06-01"
+    prepareMessageProxyHeaders(headers, runtime)
+  }
+
+  consola.log(`<-- model: ${payload.model}`)
+
+  const transportConfig = getUpstreamTransportConfig()
+  prepareUpstreamAttempt(payload.model)
+  const response = await fetchUpstreamWithLifecycle(
+    `${copilotBaseUrl(runtime)}/v1/messages`,
+    {
+      method: "POST",
+      headers,
+      redirect: runtime.accountId ? "error" : undefined,
+      body: JSON.stringify(withoutMessagesSafeguards(payload)),
+    },
+    {
+      clientSignal: options.clientSignal,
+      headersTimeoutMs: transportConfig.headersTimeoutMs,
+      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+    },
+  )
+
+  logCopilotRateLimits(response.headers)
+
+  if (!response.ok) {
+    if (!runtime.accountId) {
+      await observeCopilotHttpQuota(response, payload.model)
+      consola.error("Failed to create messages", response)
+    }
+    throw new CopilotUpstreamError("Failed to create messages", response)
+  }
+
+  if (payload.stream) {
+    return events(response)
+  }
+
+  return (await response.json()) as AnthropicResponse
 }

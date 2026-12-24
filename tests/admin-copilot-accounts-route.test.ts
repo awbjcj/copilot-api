@@ -4,12 +4,14 @@ import {
   expect,
   mock,
   setSystemTime,
+  spyOn,
   test,
 } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import * as sharedConfig from "@copilot-api/runtime/config/shared-config-context"
 import { copilotAccounts } from "~/lib/auth/copilot-accounts-store"
 import { invalidateConfigCache } from "@copilot-api/runtime/config/config-store"
 import { invalidateCopilotAccountRuntime } from "~/services/copilot/account-runtime"
@@ -307,6 +309,39 @@ test("mints once, isolates credential and quota, rejects duplicate login, and re
   const unavailable = await request("/usage", "GET", undefined, grant.apiKey)
   expect(unavailable.status).toBe(401)
   expect(state.githubToken).not.toBe("enterprise-test-grant")
+})
+
+test("reserved personal keys never fall through to shared client lookup", async () => {
+  const shared = spyOn(sharedConfig, "usesSharedConfig").mockReturnValue(true)
+  const snapshot = spyOn(sharedConfig, "currentSharedSnapshot").mockReturnValue(
+    {
+      revision: 1,
+      config: { auth: { isolateApiKeyUsage: true } },
+    },
+  )
+  const lookup = spyOn(sharedConfig, "lookupSharedClientKey").mockRejectedValue(
+    new sharedConfig.ConfigUnavailableError(),
+  )
+  try {
+    const invalid = await request("/models", "GET", undefined, "cpa_u_invalid")
+    expect(invalid.status).toBe(401)
+    expect(await invalid.json()).toMatchObject({
+      error: { code: "personal_copilot_key_invalid" },
+    })
+    expect(lookup).not.toHaveBeenCalled()
+
+    const unavailable = await request("/models", "GET", undefined, "shared-key")
+    expect(unavailable.status).toBe(503)
+    expect(await unavailable.json()).toMatchObject({
+      error: { type: "config_unavailable" },
+    })
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(lookup).toHaveBeenCalledWith("shared-key")
+  } finally {
+    lookup.mockRestore()
+    snapshot.mockRestore()
+    shared.mockRestore()
+  }
 })
 
 test("personal keys cannot dispatch routes outside the Copilot surface", async () => {
