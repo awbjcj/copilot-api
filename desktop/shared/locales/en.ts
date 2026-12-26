@@ -125,8 +125,6 @@ const en = {
     clientDefault: 'Use client default',
     sameModel: 'Use the default model',
     chooseModel: 'Choose a model',
-    modelHint:
-      'The model list follows enabled providers and their Coding Agent model selections.',
     claudeDescription:
       'Connect Claude Code and choose its default, Fable, Opus, Sonnet, Haiku and review models separately.',
     opencodeDescription:
@@ -138,6 +136,12 @@ const en = {
       'danger-full-access': 'Full access',
       'workspace-write': 'Workspace write',
       'read-only': 'Read only',
+    },
+    approvalPolicy: 'Approval policy',
+    customApprovalPolicy: 'Custom policy (edit in config.toml)',
+    approvalPolicies: {
+      'on-request': 'On request',
+      never: 'Never prompt',
     },
     approvalsReviewer: 'Approval reviewer',
     approvalReviewers: {
@@ -151,9 +155,11 @@ const en = {
       cached: 'Cached',
       disabled: 'Disabled',
     },
+    modelContextWindow: 'Context window (tokens)',
+    autoCompactWindow: 'Auto compact window (tokens)',
+    modelContextWindowInvalid: 'Enter a positive whole number.',
+    autoCompactWindowInvalid: 'Enter a whole number of at least 100,000.',
     reasoningEffort: 'Reasoning effort',
-    reasoningEffortHint:
-      'Changing models selects the highest supported reasoning effort.',
     daemonAutoStart: 'Automatically start the Codex daemon',
     defaultModeRequestUserInput: 'Allow questions in default mode',
     preventIdleSleep: 'Prevent sleep while a turn is running',
@@ -208,6 +214,9 @@ const en = {
       gatewayHint:
         'Adjust this URL if your coding agent reaches the gateway via a different LAN IP, VPN, or domain.',
       customKeyOption: 'Custom key…',
+      includeKey: 'Include the current API key in files and commands',
+      includeKeyHint:
+        'On by default. Previews, copies and downloads include your key in plain text. Keep them private. Turn this off to use YOUR_API_KEY instead.',
       managedKeyHint:
         'For a managed key, select it by name to see its allowed models.',
       customKeyPlaceholder: 'Enter a gateway API key or dummy',
@@ -619,6 +628,12 @@ const en = {
     providerApiKey: 'API key',
     providerAuthType: 'Auth type',
     providerAuthTypeDefault: 'Default',
+    azureProtocolHint:
+      'Models use the protocol from models.dev. Unrecognized deployment names use the selected provider type.',
+    azureEntraHint:
+      'Uses the Azure identity on the gateway host. Configure Azure CLI, a managed identity, or environment credentials there. No API key is needed.',
+    azureUrlError:
+      'Use the HTTPS endpoint of your Azure resource ending in .openai.azure.com or .services.ai.azure.com, optionally followed by /openai/v1.',
     providerBaseUrl: 'Base URL',
     providerDashscope: 'DashScope',
     providerDeepseek: 'DeepSeek',
@@ -750,6 +765,20 @@ const en = {
     refreshing: 'Refreshing…',
     refresh: 'Refresh',
     tokenUsage: 'Token usage',
+    share: 'Share',
+    shareImage: 'Generate share image',
+    shareTitle: 'AI coding usage',
+    shareEstimatedCost: 'Estimated cost',
+    shareTopModels: 'Top 3 models · share of all requests',
+    shareStyle: 'Style',
+    shareStylegithub: 'GitHub',
+    shareStyleminimal: 'Minimal',
+    shareExtraCurrencies: 'currencies',
+    shareCopy: 'Copy PNG',
+    shareDownload: 'Download PNG',
+    shareCopied: 'Image copied.',
+    shareCopyFailed: 'Copy unavailable. Download the PNG instead.',
+    shareFailed: 'Could not generate the image.',
     usagePeriod: 'Time range',
     upstreamCredential: 'Upstream credential',
     allUpstreamCredentials: 'All upstream credentials',
@@ -796,7 +825,8 @@ const en = {
     traceNonStream: 'Non-streaming',
     traceReload: 'Refresh',
     traceClose: 'Close',
-    traceKeyHint: 'Only requests made with this API key are shown.',
+    traceKeyHint:
+      'Request history follows the same API key settings as event details.',
     traceFilterHint: 'Request history includes all upstream accounts.',
     tokenUsageEvents: 'Event details',
     tokenUsageInput: 'Input',
@@ -824,6 +854,7 @@ const en = {
     tokenUsageTrace: 'Trace',
     tokenUsageUser: 'User',
     availableModels: 'Available models',
+    viewModels: 'View details',
     modelsCount: '{{n}} models',
     next: 'Next',
     loading: 'Loading…',
@@ -1221,6 +1252,7 @@ const en = {
     modelMatches: '{{count}} of {{total}} models',
     openConsole: 'Open Web Console',
     readOnlyUsage: 'View usage only',
+    clientPortal: 'Client Portal',
     usageAccess:
       'Use a regular API key. Leave it blank if authentication is disabled.',
     usageAuthError: 'Enter a valid regular API key.',

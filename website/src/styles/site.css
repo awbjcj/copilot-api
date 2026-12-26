@@ -113,10 +113,42 @@ h3 { font-weight: 575; font-size: 21px; letter-spacing: -.02em; }
 figure { display: none; }
 .gallery:has([value="0"]:checked) figure:nth-of-type(1),
 .gallery:has([value="1"]:checked) figure:nth-of-type(2),
-.gallery:has([value="2"]:checked) figure:nth-of-type(3) { display: block; }
+.gallery:has([value="2"]:checked) figure:nth-of-type(3),
+.gallery:has([value="3"]:checked) figure:nth-of-type(4),
+.gallery:has([value="4"]:checked) figure:nth-of-type(5),
+.gallery:has([value="5"]:checked) figure:nth-of-type(6),
+.gallery:has([value="6"]:checked) figure:nth-of-type(7) { display: block; }
 figcaption { max-width: 700px; margin: 28px auto; text-wrap: balance; }
 figcaption p, li p { margin-top: 8px; }
-figure img { border: 6px solid var(--raised); border-radius: 16px; box-shadow: 0 16px 55px #0003; width: 100%; }
+figure a {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  border: 6px solid var(--raised);
+  border-radius: 16px;
+  box-shadow: 0 16px 55px #0003;
+  background: var(--surface);
+}
+figure a::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mask: url("../screenshot-placeholder.svg?inline") center / 100% 100% no-repeat;
+  background: var(--edge);
+  opacity: 0;
+  pointer-events: none;
+}
+figure a:has(.loading)::before { opacity: 1; }
+figure img { width: 100%; }
+figure img.loading { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  figure a::before, figure img:not(.loading) { transition: opacity .24s ease-out; }
+  figure a:has(.loading)::before {
+    background: linear-gradient(105deg, var(--edge) 40%, var(--muted) 50%, var(--edge) 60%) 100% 0 / 250% 100%;
+    animation: shimmer 2s ease-in-out infinite;
+  }
+}
+@keyframes shimmer { to { background-position: 0 0; } }
 li span { display: block; margin-bottom: 16px; color: var(--accent); font-family: monospace; }
 .cli { margin-top: 50px; }
 .cli a { color: var(--accent); }
@@ -155,4 +187,10 @@ footer { padding: 30px 0; }
   .gallery label { font-size: 14px; padding: 9px 10px; }
   .command { padding: 12px; font-size: 14px; }
 }
+@media(max-width: 480px) {
+  .gallery label { width: 48%; }
+}
 @media(prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.scenario-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .92rem; margin: 1rem; }
+.scenario-link:hover { text-decoration: underline; }

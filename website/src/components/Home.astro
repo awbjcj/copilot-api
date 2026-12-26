@@ -2,9 +2,13 @@
 import { ArrowUpRight, ChevronDown, Container, Download, Languages, Sun, Moon, Terminal, Copy, Plus, Menu } from "@lucide/astro"
 import github from "@lobehub/icons-static-svg/icons/github.svg?url"
 import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+import keys from "../../../docs/screenshots/desktop-api-keys.png"
 import clients from "../../../docs/screenshots/desktop-client-integrations.png"
 import providers from "../../../docs/screenshots/provider-management.png"
 import usage from "../../../docs/screenshots/desktop-token-usage.png"
+import trace from "../../../docs/screenshots/read-only-usage-trace.png"
+import mappings from "../../../docs/screenshots/website-model-mappings.png"
+import advanced from "../../../docs/screenshots/website-advanced-settings.png"
 import { resolveDesktop } from "../desktop"
 import { repository, commands, copy } from "../content"
 import Gateway from "./Gateway.astro"
@@ -19,7 +23,7 @@ const english = new URL(base, Astro.site)
 const chinese = new URL("zh/", english)
 const docs = `${repository}/blob/dev/docs/guides/${lang}/`
 const nav = ["features", "start", "faq"]
-const screenshots = [clients, providers, usage]
+const screenshots = [keys, providers, clients, usage, trace, mappings, advanced]
 const { version, installers } = resolveDesktop(process.env.DESKTOP_RELEASES)
 const release = `${repository}/releases`
 ---
@@ -88,6 +92,7 @@ const release = `${repository}/releases`
           </div>
           <a href={docs + "docker.md"}><Container size={20} />Docker</a>
         </div>
+        <a class="scenario-link" href={base + (lang === "en" ? "" : "zh/") + "guides/codex-copilot/"}>{t.scenario}<ArrowUpRight size={15}/></a>
         <Gateway lang={lang} docs={docs} />
       </div>
       <section id="features" class="section">
@@ -102,7 +107,9 @@ const release = `${repository}/releases`
             {t.tabs.map(([, title, text], i) => (
               <figure>
                 <figcaption><h3>{title}</h3><p>{text}</p></figcaption>
-                <a href={screenshots[i].src} aria-label={title}><img {...screenshots[i]} alt={title} loading="lazy" /></a>
+                <a href={screenshots[i].src} aria-label={title}>
+                  <img {...screenshots[i]} alt={title} loading="lazy" fetchpriority={i === 0 ? "auto" : "low"} />
+                </a>
               </figure>
             ))}
           </fieldset>
@@ -126,7 +133,7 @@ const release = `${repository}/releases`
             ))}
             <div id="status" role="status"></div>
           </div>
-          <ol class="grid gap-8 md:grid-cols-3 mt-6">
+          <ol class="grid gap-8 sm:grid-cols-2 lg:grid-cols-4 mt-6">
             {t.steps.map(([title, text], index) => (
               <li><span>0{index + 1}</span><h3>{title}</h3><p>{text}</p></li>
             ))}

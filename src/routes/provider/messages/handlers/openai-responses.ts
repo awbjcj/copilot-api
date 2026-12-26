@@ -52,7 +52,7 @@ import {
   applyResponsesApiContextManagement,
   compactInputByLatestCompaction,
 } from "~/services/execution/responses/utils"
-import { getModels as getCodexModels } from "~/services/codex/get-models"
+import { getCodexMaxPromptTokens } from "~/services/codex/get-models"
 import {
   forwardCodexResponses,
   resolveCodexResponsesTransport,
@@ -65,7 +65,11 @@ import { buildForwardedProviderResponseHeaders } from "~/lib/http/proxy-response
 import { normalizeProviderResponsesReasoningEffort } from "~/services/execution/responses/utils"
 
 import { logger } from "./log"
-import { createProviderMessagesUsageRecorder } from "./usage"
+import {
+  createProviderMessagesUsageRecorder,
+  createUsageRecorderFromOptions,
+  type ProviderMessagesUsageOptions,
+} from "./usage"
 
 export const handleOpenAIResponsesProviderWebSearchMessages = async (
   c: Context,
@@ -211,9 +215,9 @@ export const handleOpenAIResponsesProviderMessages = async (
     providerConfig,
     usageEndpoint,
   } = options
-  const selectedModel =
+  const maxPromptTokens =
     providerConfig.name === "codex" ?
-      getCodexModels().data.find((model) => model.id === payload.model)
+      getCodexMaxPromptTokens(payload.model)
     : undefined
   const wantsStream = payload.stream === true
   const responsesPayload = translateAnthropicMessagesToResponsesPayload(
@@ -236,7 +240,7 @@ export const handleOpenAIResponsesProviderMessages = async (
 
   const shouldCompactInput = applyResponsesApiContextManagement(
     responsesPayload,
-    selectedModel?.capabilities.limits.max_prompt_tokens,
+    maxPromptTokens,
     {
       source: "messages",
     },
@@ -574,35 +578,10 @@ export const respondResponsesProviderMessagesJson = (
 
 export const respondWebSearchProviderMessagesJson = (
   c: Context,
-  options: {
-    baseUrl?: string
-    body: ResponsesResult
-    modelConfig: ModelConfig | undefined
-    modelsDevProviderId?: string
-    payload: AnthropicMessagesPayload
-    pricingCurrency: string | undefined
-    provider: string
-    usageEndpoint?: TokenUsageEndpoint
-  },
+  options: ProviderMessagesUsageOptions & { body: ResponsesResult },
 ): Response => {
-  const {
-    baseUrl,
-    body,
-    modelConfig,
-    modelsDevProviderId,
-    payload,
-    pricingCurrency,
-    provider,
-    usageEndpoint,
-  } = options
-  const recordUsage = createProviderMessagesUsageRecorder(
-    payload,
-    provider,
-    modelConfig,
-    pricingCurrency,
-    usageEndpoint,
-    { baseUrl, modelsDevProviderId },
-  )
+  const { body, payload, provider } = options
+  const recordUsage = createUsageRecorderFromOptions(options)
   recordUsage(normalizeResponsesUsage(body.usage))
 
   const { extract, response } = reconstructWebSearchResponse(payload, body, {

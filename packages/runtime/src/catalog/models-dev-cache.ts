@@ -72,6 +72,7 @@ type ModelsDevFetcher = (
 
 interface CatalogSnapshot {
   catalog: ModelsDevProviderMap
+  pricingTemplateProviders?: Array<ModelsDevPricingTemplateProvider>
   configs: Record<string, BuiltinProviderModelConfig>
   providerTypes: Record<string, ProviderType>
   records: Array<ModelRecord>
@@ -282,6 +283,7 @@ function mapProviderType(
       return "google"
     case "@ai-sdk/anthropic":
       return "anthropic"
+    case "@ai-sdk/azure":
     case "@ai-sdk/openai":
       return model.provider?.shape === "completions" ?
           "openai-compatible"
@@ -332,15 +334,21 @@ function parseSelectableProviders(
   > = Object.create(null) as Record<string, Record<string, string>>
 
   for (const [id, value] of Object.entries(data)) {
+    // Azure has a per-resource endpoint. Never import an endpoint from the catalog.
+    const azure = id === "azure"
     if (
       id === "openrouter"
+      || id === "azure-cognitive-services"
       || id === "github-copilot"
       || id === "opencode-go"
       || id === "copilot"
       || id === "codex"
       || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(id)
       || !isRecord(value)
-      || (value.npm !== "@ai-sdk/openai-compatible"
+      || typeof value.npm !== "string"
+      || (azure ?
+        value.npm !== "@ai-sdk/azure"
+      : value.npm !== "@ai-sdk/openai-compatible"
         && value.npm !== "@ai-sdk/openai"
         && value.npm !== "@ai-sdk/google"
         && value.npm !== "@ai-sdk/anthropic")
@@ -348,18 +356,22 @@ function parseSelectableProviders(
       continue
     }
 
-    const api = normalizeCatalogApi(value.api ?? DEFAULT_PROVIDER_APIS.get(id))
-    if (!api) continue
+    const api =
+      azure ? "" : (
+        normalizeCatalogApi(value.api ?? DEFAULT_PROVIDER_APIS.get(id))
+      )
+    if (api === undefined) continue
 
     selectableProviders.push({
       id,
       name:
-        typeof value.name === "string" && value.name.trim() ?
+        azure ? "Azure"
+        : typeof value.name === "string" && value.name.trim() ?
           value.name.trim()
         : id,
       api,
       type:
-        value.npm === "@ai-sdk/openai" ? "openai-responses"
+        azure || value.npm === "@ai-sdk/openai" ? "openai-responses"
         : value.npm === "@ai-sdk/google" ? "google"
         : value.npm === "@ai-sdk/anthropic" ? "anthropic"
         : "openai-compatible",
@@ -380,13 +392,14 @@ function parseSelectableProviders(
         if (
           modelNpm !== "@ai-sdk/openai-compatible"
           && modelNpm !== "@ai-sdk/openai"
-          && modelNpm !== "@ai-sdk/google"
+          && modelNpm !== (azure ? "@ai-sdk/azure" : "@ai-sdk/google")
           && modelNpm !== "@ai-sdk/anthropic"
         ) {
           continue
         }
         const type = mapProviderType(model, value.npm)
         modelTypes[modelId] = type
+        if (azure) continue
         const modelApi = normalizeCatalogApi(modelProvider?.api)
         if (modelApi) modelApis[modelId] = modelApi
       }
@@ -551,9 +564,10 @@ export async function loadCachedModelsDevCatalog(): Promise<void> {
 export function getModelsDevProviderApi(
   providerId: string,
 ): string | undefined {
-  return snapshot?.selectableProviders.find(
-    (provider) => provider.id === providerId,
-  )?.api
+  return (
+    snapshot?.selectableProviders.find((provider) => provider.id === providerId)
+      ?.api || undefined
+  )
 }
 
 export function getModelsDevModelProviderType(
@@ -585,9 +599,16 @@ function hasUsablePricing(
 }
 
 export function getModelsDevPricingTemplateProviders(): Array<ModelsDevPricingTemplateProvider> {
-  const catalog = snapshot?.catalog
-  if (!catalog) return []
+  if (!snapshot) return []
+  snapshot.pricingTemplateProviders ??= buildPricingTemplateProviders(
+    snapshot.catalog,
+  )
+  return snapshot.pricingTemplateProviders.map((provider) => ({ ...provider }))
+}
 
+function buildPricingTemplateProviders(
+  catalog: ModelsDevProviderMap,
+): Array<ModelsDevPricingTemplateProvider> {
   const providers: Array<ModelsDevPricingTemplateProvider> = []
   for (const [id, provider] of Object.entries(catalog)) {
     if (!id.trim() || !isRecord(provider) || !isRecord(provider.models)) {

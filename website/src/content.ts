@@ -14,8 +14,9 @@ export const copy = {
     docs: "Docs",
     heading: ["One gateway.", "Any coding agent."],
     subtitle:
-      "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys.",
+      "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys; GitHub Copilot is optional.",
     release: "Release notes",
+    scenario: "First request: verify your Codex model with GitHub Copilot",
     run: "Run with npx / bunx",
     download: "Download desktop",
     platforms: "Choose a platform",
@@ -34,37 +35,61 @@ export const copy = {
     featureTitle: "Your AI setup in one place",
     tabs: [
       [
+        "Client API Keys",
+        "Control access to your gateway",
+        "Create a key for each client, choose which models it can use and set a spending limit.",
+      ],
+      [
+        "Providers",
+        "Switch models without changing tools",
+        "Manage multiple subscription accounts and API keys, choose routing strategies, and control which models appear in your client.",
+      ],
+      [
         "Clients",
         "Connect your coding tools",
         "Choose a model and apply the connection settings to your client. Restore your previous configuration whenever you need it.",
       ],
       [
-        "Providers",
-        "Switch models without changing tools",
-        "Sign in to a subscription or add an API key. Choose which models appear in your client and map familiar names to a different provider.",
-      ],
-      [
         "Usage",
         "See where your tokens go",
-        "Compare requests, cached tokens and estimated costs by model. Set spending limits for individual gateway keys.",
+        "Compare request counts, cache hits and estimated costs across models.",
+      ],
+      [
+        "Request Trace",
+        "Understand every request",
+        "Inspect request timelines, retries, first-token latency, safeguard review time and token usage in the request history.",
+      ],
+      [
+        "Model Mappings",
+        "Route familiar model names",
+        "Map Codex models or route Codex auto-review requests to GitHub Copilot. Route compatible models such as DeepSeek V4.1 Flash across providers with failover or session-balanced routing.",
+      ],
+      [
+        "Advanced Settings",
+        "Fine-tune your gateway",
+        "Configure request handling, image limits, search and upstream transport with the Desktop visual or JSON editor.",
       ],
     ],
     start: "Send your first request",
     steps: [
       [
+        "Set a client API key",
+        "You can skip this for local use. To set a key, run either command above with “start” replaced by “auth keys --add <key>”.",
+      ],
+      [
         "Add a provider",
-        "Follow the terminal prompts to sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
+        "Run the start command above. Sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
       ],
       [
         "Connect your client",
-        "Follow your coding tool’s setup guide to connect it to the local gateway at http://localhost:4141 and choose a model.",
+        "Point your client to http://localhost:4141, enter the gateway key if you set one and choose a model.",
       ],
       [
-        "Try it out",
-        "Restart your client and send a message. Check the dashboard for the model and token usage.",
+        "Check usage",
+        "Restart your client and send a message. Open Token usage to check the model, token count and estimated cost.",
       ],
     ],
-    terminal: "Run one of these commands",
+    terminal: "Gateway start commands",
     copy: "Copy command",
     copied: "Copied",
     failed: "Select the command to copy it manually",
@@ -98,8 +123,9 @@ export const copy = {
     docs: "文档",
     heading: ["一个网关，", "连接你的编程助手"],
     subtitle:
-      "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型。",
+      "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型，无需订阅 GitHub Copilot。",
     release: "更新日志",
+    scenario: "第一条请求：确认 Codex 通过 GitHub Copilot 实际使用的模型",
     run: "用 npx / bunx 启动",
     download: "下载桌面端",
     platforms: "选择下载平台",
@@ -118,37 +144,61 @@ export const copy = {
     featureTitle: "在一处管理你的 AI 工具",
     tabs: [
       [
+        "客户端密钥",
+        "管理客户端对网关的访问",
+        "为每个客户端创建网关密钥，指定可用模型，并设置消费上限。",
+      ],
+      [
+        "模型服务",
+        "更换模型，保留使用习惯",
+        "管理多个订阅账号和 API Key，选择路由策略，并控制在客户端显示的模型。",
+      ],
+      [
         "客户端接入",
         "把模型接入常用的编程助手",
         "选好模型，将连接设置写入客户端。需要时，可以从备份恢复原有配置。",
       ],
       [
-        "模型服务",
-        "更换模型，保留使用习惯",
-        "登录订阅账号或添加 API Key。选择在客户端显示的模型，也可以把熟悉的模型名称映射到其他服务。",
-      ],
-      [
         "用量分析",
         "看清每个模型的用量",
-        "按模型查看请求数、缓存命中和预估费用，还可以给每个网关密钥单独设置消费上限。",
+        "按模型查看请求数、缓存命中和预估费用。",
+      ],
+      [
+        "请求追踪",
+        "看清每一次请求的过程",
+        "在请求历史中查看请求时间线、重试、首 Token 延迟、Safeguard 审核耗时和 Token 用量。",
+      ],
+      [
+        "模型映射",
+        "灵活路由模型请求",
+        "快速配置 Codex 模型映射，或将 Codex 自动审核请求路由到 GitHub Copilot。DeepSeek V4.1 Flash 等兼容模型可跨服务故障转移或会话均衡。",
+      ],
+      [
+        "高级设置",
+        "按需调整网关行为",
+        "通过桌面端的可视化表单或 JSON 编辑器，配置请求行为、图片限制、搜索和上游传输。",
       ],
     ],
     start: "发出第一条请求",
     steps: [
       [
-        "添加模型服务",
-        "按终端提示登录 GitHub Copilot、Codex 或 xAI，也可以填写其他模型服务的 API Key。",
+        "设置客户端密钥",
+        "仅在本机使用时可跳过。如需设置网关密钥，先将上方命令中的 start 换成 auth keys --add <key> 并执行。",
+      ],
+      [
+        "接入模型服务",
+        "运行上方的 start 命令，按提示登录 GitHub Copilot、Codex 或 xAI，或填写模型服务的 API Key。",
       ],
       [
         "连接编程助手",
-        "按照编程助手的接入指南，连接本地网关 http://localhost:4141 并选择模型。",
+        "将服务地址设为 http://localhost:4141，填入网关密钥（如已设置），然后选择模型。",
       ],
       [
-        "试发一条消息",
-        "重启编程助手，发送一条消息，然后在仪表盘查看实际使用的模型和 Token 用量。",
+        "查看用量",
+        "重启编程助手并发送一条消息。在「Token 用量」中查看实际使用的模型、Token 数和预估费用。",
       ],
     ],
-    terminal: "在终端运行以下任一命令",
+    terminal: "网关启动命令（二选一）",
     copy: "复制命令",
     copied: "已复制",
     failed: "请选择命令后手动复制",
