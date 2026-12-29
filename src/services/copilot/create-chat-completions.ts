@@ -27,6 +27,8 @@ import { CopilotUpstreamError } from "@copilot-api/runtime/http/http-error"
 import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import {
   discardRejectedCopilotChatAttachments,
+  getEvictableCopilotChatAttachments,
+  hasChangedCopilotAttachments,
   prepareCopilotChatAttachments,
 } from "~/services/copilot/chat-attachments"
 import { withRequestCopilotState } from "~/services/copilot/account-runtime"
@@ -143,10 +145,19 @@ async function sendChatCompletions(
       },
     )
   let response = await send(body)
-  if (await discardRejectedCopilotChatAttachments(response, prepared)) {
-    const retryBody = (await prepareAttachments())?.body ?? getOriginalBody()
+  const evictableAttachments = getEvictableCopilotChatAttachments(prepared)
+  if (
+    evictableAttachments
+    && (await discardRejectedCopilotChatAttachments(
+      response,
+      evictableAttachments,
+    ))
+  ) {
+    const retried = await prepareAttachments()
+    const retryBody = retried?.body ?? getOriginalBody()
     if (
-      retryBody !== body
+      hasChangedCopilotAttachments(evictableAttachments, retried)
+      && retryBody !== body
       && (!options.applyResponsesBodyLimit
         || Buffer.byteLength(retryBody) <= bodyLimitBytes)
     ) {

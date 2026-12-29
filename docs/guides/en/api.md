@@ -138,7 +138,7 @@ Use lowerCamelCase for Gemini request fields such as `generationConfig` and `inl
 | `POST /v1beta/models/<model>:streamGenerateContent` | `POST` | Generates a streaming Gemini response as SSE (`?alt=sse`) or a JSON array. |
 | `POST /v1beta:<action>` | `POST` | Acknowledges Antigravity / GenAI telemetry pings with `{}`. |
 
-The Gemini catalog follows each provider's `agentsModels` selection. It can advertise a `my-gemini-` alias for a selected model that accepts both images and PDF files. Generation resolves that alias to the original model and applies any reasoning level selected in the ID.
+The Gemini catalog follows each provider's `agentsModels` selection. It can advertise a `my-gemini-` alias for a selected model that accepts images. PDF support depends on the model and upstream API. Generation resolves that alias to the original model and applies any reasoning level selected in the ID.
 
 ### Usage Monitoring Endpoints
 
@@ -165,11 +165,13 @@ These endpoints query request usage, costs, and performance saved by the gateway
 | Endpoint | Method | Description |
 | --- | --- | --- |
 | `/token-usage` | `GET` | Usage summary for the selected period. |
-| `/token-usage/daily` | `GET` | Daily usage summaries. |
+| `/token-usage/daily` | `GET` | The period summary plus daily breakdowns in `days`. |
 | `/token-usage/events` | `GET` | Paginated request events. |
 | `/token-usage/sessions` | `GET` | Paginated session summaries. |
 
 All four accept `period`: `today` (default), `this_week`, `last_7_days`, `this_month`, `last_30_days`, or `lifetime`. Legacy `day`, `week`, and `month` values remain accepted. Paginated endpoints also accept `page` (default `1`) and `page_size` (default `20`). These paths have no `/v1` prefix and use regular gateway API key authentication. See [usage monitoring](usage.md#request-timing) for metric definitions.
+
+Only the admin variants `/admin/token-usage` and `/admin/token-usage/daily` include the `upstreamCredentials` filter options.
 
 ### Admin / Configuration Endpoints
 

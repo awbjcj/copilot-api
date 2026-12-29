@@ -592,6 +592,8 @@ const en = {
     copilotNoAccounts: 'No GitHub Copilot accounts added yet',
     copilotLoginInProgress: 'GitHub sign-in is already in progress.',
     copilotAccountSaved: 'Account saved. Choose Use to switch to it.',
+    copilotSwitchWarning:
+      'Codex history can be tied to your Copilot account. Finish active turns before switching, then start a new Codex session.',
     copilotAccountSelected:
       'Account selected. The gateway will use it on startup.',
     codexAuth: 'Sign in with OpenAI Codex',
@@ -1083,7 +1085,7 @@ const en = {
       useCopilotChatImageUploads: {
         label: 'Upload Copilot chat images',
         description:
-          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests.',
+          'Upload Base64 images from the latest user turn to GitHub and reuse their attachment links in supported Copilot Chat Completions requests.',
       },
       useCopilotResponsesImageUploads: {
         label: 'Upload Copilot Responses images',

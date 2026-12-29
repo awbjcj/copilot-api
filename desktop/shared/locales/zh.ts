@@ -559,6 +559,8 @@ const zh: Locale = {
     copilotNoAccounts: '尚未添加 GitHub Copilot 账号',
     copilotLoginInProgress: 'GitHub 登录正在进行中。',
     copilotAccountSaved: '账号已保存，点击「使用」即可切换。',
+    copilotSwitchWarning:
+      'Codex 的部分对话记录与 Copilot 账号绑定。请等当前任务完成后再切换账号，然后新建 Codex 会话。',
     copilotAccountSelected: '账号已选中，网关将在下次启动时使用。',
     codexAuth: '使用 OpenAI Codex 授权',
     xaiAuth: '使用 xAI 授权（SuperGrok）',
@@ -1020,7 +1022,7 @@ const zh: Locale = {
       useCopilotChatImageUploads: {
         label: 'Copilot 图片附件上传',
         description:
-          '受支持的 Copilot Chat Completions 请求都会尝试将最后一条用户消息中的 Base64 图片上传到 GitHub，并以附件链接发送。',
+          '受支持的 Copilot Chat Completions 请求都会尝试将最近一轮用户消息中的 Base64 图片上传到 GitHub，并在后续轮次复用附件链接发送。',
       },
       useCopilotResponsesImageUploads: {
         label: 'Copilot Responses 图片附件上传',

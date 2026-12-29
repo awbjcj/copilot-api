@@ -132,7 +132,31 @@ test('trace history, pagination, search, details, usage and export', async () =>
       )
     })
     expect(container.textContent).toContain('test-trace')
-    await click('test-trace')
+    const historyRow = container.querySelector<HTMLTableRowElement>('tbody tr')!
+    await act(async () => {
+      historyRow.click()
+      for (const cell of historyRow.querySelectorAll('td')) cell.click()
+    })
+    expect(select).not.toHaveBeenCalled()
+    const historyTrace = historyRow.querySelector('button')!
+    const historySelection = window.getSelection()!
+    const historyRange = document.createRange()
+    historyRange.selectNodeContents(historyTrace)
+    historySelection.addRange(historyRange)
+    expect(historySelection.toString()).toBe('test-trace')
+    await act(async () => {
+      historyTrace.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).not.toHaveBeenCalled()
+    historySelection.removeAllRanges()
+    await act(async () => {
+      historyTrace.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(1)
     expect(select).toHaveBeenCalledWith(id)
     await click(t('dashboard.next'))
     expect(fetchRequestTraces.mock.calls.at(-1)?.[0].page).toBe(2)
@@ -226,8 +250,34 @@ test('trace history, pagination, search, details, usage and export', async () =>
         ),
       )
     })
+    const eventRow = container.querySelector('tr')!
+    await act(async () => {
+      eventRow.click()
+      for (const cell of eventRow.querySelectorAll('td')) cell.click()
+    })
+    expect(select).toHaveBeenCalledTimes(2)
+
+    const traceButton = eventRow.querySelector('button')!
+    const selection = window.getSelection()!
+    const range = document.createRange()
+    range.selectNodeContents(traceButton)
+    selection.addRange(range)
+    expect(selection.toString()).toBe('test-trace')
+    await act(async () => {
+      traceButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(2)
     await click('test-trace')
     expect(select).toHaveBeenCalledTimes(3)
+    selection.removeAllRanges()
+    await act(async () => {
+      traceButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(4)
   } finally {
     await act(async () => {
       root.unmount()
